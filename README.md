@@ -5,16 +5,17 @@ application session and authenticates against active Syazna users and
 organization memberships in the shared core database. It must not read or
 share E-Leave session cookies.
 
-The supported PHP runtime is PHP 8.3.x only; PHP 8.4 and newer are unsupported.
+The application requires PHP 8.3 or newer. Composer dependency resolution
+targets PHP 8.4, which is supported for hosting and deployment.
 
 ## Local setup
 
 ```powershell
 composer install
 Copy-Item .env.example .env
-php83 artisan key:generate
-php83 artisan migrate
-php83 artisan serve --host=127.0.0.1 --port=8765
+php artisan key:generate
+php artisan migrate
+php artisan serve --host=127.0.0.1 --port=8765
 ```
 
 The local default database is SQLite so the application can boot before the
@@ -32,7 +33,7 @@ deployments; the example keeps it disabled for local HTTP development.
 Run tests with:
 
 ```powershell
-php83 artisan test
+php artisan test
 ```
 
 ## Sign-in
