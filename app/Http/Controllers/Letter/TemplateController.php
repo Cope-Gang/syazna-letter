@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Support\LetterTemplateContent;
 use App\Support\LetterTypeCatalog;
+use App\Support\SubOrganizationCatalog;
 use App\Support\TemplateContentUploadStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -15,6 +16,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use JsonException;
@@ -23,17 +25,40 @@ class TemplateController extends Controller
 {
     public function index(Request $request): View
     {
+        $identity = $request->attributes->get('letter.identity');
+        $organizationId = $identity['organization']['id'];
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization($organizationId);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'category' => ['nullable', 'string', 'max:40', 'exists:letter.letter_type_categories,id'],
-            'letter_type_id' => ['nullable', 'string', 'max:60', 'exists:letter.letter_types,id'],
+            'category' => [
+                'nullable',
+                'string',
+                'max:40',
+                Rule::exists('letter.letter_type_categories', 'id')->where('organization_id', $organizationId),
+            ],
+            'letter_type_id' => [
+                'nullable',
+                'string',
+                'max:60',
+                Rule::exists('letter.letter_types', 'id')->where('organization_id', $organizationId),
+            ],
             'status' => ['nullable', 'in:draft,published,archived'],
+            'scope' => [
+                'nullable',
+                'string',
+                Rule::in(app(SubOrganizationCatalog::class)->templateScopeValues($subOrganizations)),
+            ],
         ]);
-        $identity = $request->attributes->get('letter.identity');
         $templateQuery = LetterTemplate::query()
-            ->leftJoin('letter_types', 'letter_types.id', '=', 'letter_templates.letter_type_id')
-            ->leftJoin('letter_type_categories', 'letter_type_categories.id', '=', 'letter_types.category_id')
-            ->where('letter_templates.organization_id', $identity['organization']['id'])
+            ->leftJoin('letter_types', function ($join): void {
+                $join->on('letter_types.id', '=', 'letter_templates.letter_type_id')
+                    ->on('letter_types.organization_id', '=', 'letter_templates.organization_id');
+            })
+            ->leftJoin('letter_type_categories', function ($join): void {
+                $join->on('letter_type_categories.id', '=', 'letter_types.category_id')
+                    ->on('letter_type_categories.organization_id', '=', 'letter_types.organization_id');
+            })
+            ->where('letter_templates.organization_id', $organizationId)
             ->select([
                 'letter_templates.*',
                 'letter_types.name as letter_type_name',
@@ -63,6 +88,13 @@ class TemplateController extends Controller
             $templateQuery->where('status', $filters['status']);
         }
 
+        if (($filters['scope'] ?? null) === 'all' || ($filters['scope'] ?? null) === 'organization') {
+            $templateQuery->where('letter_templates.scope', $filters['scope']);
+        } elseif (! empty($filters['scope'])) {
+            $templateQuery->where('letter_templates.scope', 'sub_organization')
+                ->where('letter_templates.sub_organization_id', $filters['scope']);
+        }
+
         $templateQuery->addSelect([
             'has_published_version' => DB::connection('letter')->table('letter_template_versions')
                 ->selectRaw('1')
@@ -75,44 +107,84 @@ class TemplateController extends Controller
                 ->limit(1),
         ]);
         $templates = $templateQuery->orderByDesc('letter_templates.updated_at')->paginate(12)->withQueryString();
-        $catalog = app(LetterTypeCatalog::class);
-        $categories = $catalog->categories();
-        $letterTypes = $catalog->types();
+        $subOrganizationsById = $subOrganizations->keyBy('id');
+        $organizationName = $identity['organization']['name'];
+        $templates->getCollection()->transform(function (object $template) use ($subOrganizationsById, $organizationName): object {
+            $subOrganization = $subOrganizationsById->get($template->sub_organization_id);
+            $template->scope_name = match ($template->scope) {
+                'all' => __('All of :organization', ['organization' => $organizationName]),
+                'organization' => __('Only :organization', ['organization' => $organizationName]),
+                default => $subOrganization->name ?? __('Unavailable'),
+            };
 
-        return view('letter.templates.index', compact('identity', 'templates', 'filters', 'categories', 'letterTypes'));
+            return $template;
+        });
+        $catalog = app(LetterTypeCatalog::class);
+        $categories = $catalog->categories($organizationId);
+        $letterTypes = $catalog->types($organizationId);
+
+        return view('letter.templates.index', compact(
+            'identity',
+            'templates',
+            'filters',
+            'categories',
+            'letterTypes',
+            'subOrganizations',
+        ));
     }
 
     public function create(Request $request): View
     {
         $identity = $request->attributes->get('letter.identity');
+        $organizationId = $identity['organization']['id'];
+        $letterTypes = app(LetterTypeCatalog::class)->types($organizationId);
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization($organizationId, activeOnly: true);
+
+        if ($letterTypes->isEmpty()) {
+            return view('letter.templates.empty-catalog', compact('identity'));
+        }
 
         return view('letter.templates.create', [
             'identity' => $identity,
             'tags' => $this->tagsForOrganization($identity['organization']['id']),
-            'letterTypes' => app(LetterTypeCatalog::class)->types(),
+            'letterTypes' => $letterTypes,
+            'subOrganizations' => $subOrganizations,
         ]);
     }
 
     public function edit(Request $request, string $template): View
     {
         $identity = $request->attributes->get('letter.identity');
+        $organizationId = $identity['organization']['id'];
         $letterTemplate = LetterTemplate::query()
-            ->where('organization_id', $identity['organization']['id'])
+            ->where('organization_id', $organizationId)
             ->whereKey($template)
             ->firstOrFail();
         $version = DB::connection('letter')->table('letter_template_versions')
-            ->where('organization_id', $identity['organization']['id'])
+            ->where('organization_id', $organizationId)
             ->where('template_id', $letterTemplate->getKey())
             ->orderByDesc('version_no')
             ->first();
         abort_if($version === null, 404);
+        $catalog = app(LetterTypeCatalog::class);
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization(
+            $organizationId,
+            activeOnly: true,
+            includeId: $letterTemplate->getAttribute('sub_organization_id'),
+        );
+        $letterTypes = $catalog->types($organizationId);
+        $currentLetterTypeId = $letterTemplate->getAttribute('letter_type_id');
+        if ($currentLetterTypeId && ! $letterTypes->contains('id', $currentLetterTypeId)) {
+            $letterTypes->push($catalog->findForDisplay($organizationId, $currentLetterTypeId));
+        }
 
         return view('letter.templates.edit', [
             'identity' => $identity,
             'template' => $letterTemplate,
             'version' => $version,
             'tags' => $this->tagsForOrganization($identity['organization']['id']),
-            'letterTypes' => app(LetterTypeCatalog::class)->types(),
+            'letterTypes' => $letterTypes,
+            'subOrganizations' => $subOrganizations,
             'fieldsJson' => json_encode(
                 json_decode($version->fields, true, 512, JSON_THROW_ON_ERROR),
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
@@ -137,9 +209,18 @@ class TemplateController extends Controller
     public function store(Request $request, TemplateContentUploadStore $uploads): RedirectResponse|JsonResponse
     {
         $identity = $request->attributes->get('letter.identity');
-        $input = $this->validatedTemplateInput($request, $uploads, $identity);
+        $organizationId = $identity['organization']['id'];
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization($organizationId, activeOnly: true);
+        $input = $this->validatedTemplateInput($request, $uploads, $identity, $subOrganizations);
         $validated = $input['values'];
-        $letterType = app(LetterTypeCatalog::class)->find($validated['letter_type_id']);
+        $catalog = app(LetterTypeCatalog::class);
+        [$scope, $subOrganizationId] = $this->templateScope($validated['scope']);
+        if (! $catalog->isActive($organizationId, $validated['letter_type_id'])) {
+            throw ValidationException::withMessages([
+                'letter_type_id' => __('Choose an active letter type.'),
+            ]);
+        }
+        $letterType = $catalog->find($organizationId, $validated['letter_type_id']);
         $payloadUploadIds = $input['upload_ids'];
         $resolvedContent = $uploads->resolveSections($validated, $identity);
         $content = app(LetterTemplateContent::class);
@@ -159,6 +240,8 @@ class TemplateController extends Controller
             $payloadUploadIds,
             $validated,
             $letterType,
+            $scope,
+            $subOrganizationId,
             $identity,
             $request,
             $fields,
@@ -173,6 +256,8 @@ class TemplateController extends Controller
                 'letter_type_id' => $letterType->id,
                 'tag' => $validated['tag'] ?? null,
                 'organization_id' => $identity['organization']['id'],
+                'sub_organization_id' => $subOrganizationId,
+                'scope' => $scope,
                 'status' => 'draft',
                 'created_by_user_id' => $identity['user']['id'],
                 'updated_by_user_id' => $identity['user']['id'],
@@ -182,6 +267,7 @@ class TemplateController extends Controller
             DB::connection('letter')->table('letter_template_versions')->insert([
                 'id' => $versionId,
                 'organization_id' => $identity['organization']['id'],
+                'sub_organization_id' => $subOrganizationId,
                 'template_id' => $template->getKey(),
                 'version_no' => 1,
                 'status' => 'draft',
@@ -195,6 +281,7 @@ class TemplateController extends Controller
 
             AuditLog::query()->create([
                 'organization_id' => $identity['organization']['id'],
+                'sub_organization_id' => $subOrganizationId,
                 'actor_user_id' => $identity['user']['id'],
                 'action' => 'letter_template.created',
                 'subject_type' => LetterTemplate::class,
@@ -203,10 +290,13 @@ class TemplateController extends Controller
                     'template_title' => $template->getAttribute('title'),
                     'letter_type_id' => $letterType->id,
                     'letter_type_name' => $letterType->name,
+                    'scope' => $scope,
+                    'sub_organization_id' => $subOrganizationId,
                     'version_id' => $versionId,
                     'version_no' => 1,
                     'after' => [
                         'title' => $template->getAttribute('title'),
+                        'scope' => $scope,
                         'status' => 'draft',
                     ],
                 ],
@@ -228,11 +318,28 @@ class TemplateController extends Controller
         TemplateContentUploadStore $uploads,
     ): RedirectResponse|JsonResponse {
         $identity = $request->attributes->get('letter.identity');
-        $input = $this->validatedTemplateInput($request, $uploads, $identity);
-        $validated = $input['values'];
-        $letterType = app(LetterTypeCatalog::class)->find($validated['letter_type_id']);
-        $payloadUploadIds = $input['upload_ids'];
         $organizationId = $identity['organization']['id'];
+        $existingTemplate = LetterTemplate::query()
+            ->where('organization_id', $organizationId)
+            ->whereKey($template)
+            ->firstOrFail();
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization(
+            $organizationId,
+            activeOnly: true,
+            includeId: $existingTemplate->getAttribute('sub_organization_id'),
+        );
+        $input = $this->validatedTemplateInput($request, $uploads, $identity, $subOrganizations);
+        $validated = $input['values'];
+        [$scope, $subOrganizationId] = $this->templateScope($validated['scope']);
+        $catalog = app(LetterTypeCatalog::class);
+        if (! $catalog->isActive($organizationId, $validated['letter_type_id'])
+            && $existingTemplate->getAttribute('letter_type_id') !== $validated['letter_type_id']) {
+            throw ValidationException::withMessages([
+                'letter_type_id' => __('Choose an active letter type.'),
+            ]);
+        }
+        $letterType = $catalog->find($organizationId, $validated['letter_type_id']);
+        $payloadUploadIds = $input['upload_ids'];
         $resolvedContent = $uploads->resolveSections($validated, $identity);
         $content = app(LetterTemplateContent::class);
         $content->assertTemplateContentFitsRequest(
@@ -253,6 +360,8 @@ class TemplateController extends Controller
             $letter,
             $validated,
             $letterType,
+            $scope,
+            $subOrganizationId,
             $identity,
             $organizationId,
             $template,
@@ -287,6 +396,7 @@ class TemplateController extends Controller
                 $letter->table('letter_template_versions')->insert([
                     'id' => $version->id,
                     'organization_id' => $organizationId,
+                    'sub_organization_id' => $subOrganizationId,
                     'template_id' => $letterTemplate->getKey(),
                     'version_no' => $version->version_no,
                     'status' => 'draft',
@@ -303,6 +413,7 @@ class TemplateController extends Controller
                     ->where('id', $version->id)
                     ->where('organization_id', $organizationId)
                     ->update([
+                        'sub_organization_id' => $subOrganizationId,
                         'fields' => json_encode($fields, JSON_THROW_ON_ERROR),
                         'header_html' => $headerHtml,
                         'body_html' => $bodyHtml,
@@ -313,6 +424,8 @@ class TemplateController extends Controller
             $before = [
                 'title' => $letterTemplate->getAttribute('title'),
                 'letter_type_id' => $letterTemplate->getAttribute('letter_type_id'),
+                'sub_organization_id' => $letterTemplate->getAttribute('sub_organization_id'),
+                'scope' => $letterTemplate->getAttribute('scope'),
                 'status' => $letterTemplate->getAttribute('status'),
             ];
             $letterTemplate->update([
@@ -320,12 +433,15 @@ class TemplateController extends Controller
                 'description' => $validated['description'] ?? null,
                 'category' => $letterType->category_id,
                 'letter_type_id' => $letterType->id,
+                'sub_organization_id' => $subOrganizationId,
+                'scope' => $scope,
                 'tag' => $validated['tag'] ?? null,
                 'updated_by_user_id' => $identity['user']['id'],
             ]);
 
             AuditLog::query()->create([
                 'organization_id' => $organizationId,
+                'sub_organization_id' => $subOrganizationId,
                 'actor_user_id' => $identity['user']['id'],
                 'action' => 'letter_template.updated',
                 'subject_type' => LetterTemplate::class,
@@ -334,12 +450,15 @@ class TemplateController extends Controller
                     'template_title' => $validated['title'],
                     'letter_type_id' => $letterType->id,
                     'letter_type_name' => $letterType->name,
+                    'sub_organization_id' => $subOrganizationId,
                     'version_id' => $version->id,
                     'version_no' => $version->version_no,
                     'before' => $before,
                     'after' => [
                         'title' => $validated['title'],
                         'letter_type_id' => $letterType->id,
+                        'sub_organization_id' => $subOrganizationId,
+                        'scope' => $scope,
                         'status' => $letterTemplate->getAttribute('status'),
                     ],
                 ],
@@ -395,6 +514,7 @@ class TemplateController extends Controller
 
             AuditLog::query()->create([
                 'organization_id' => $organizationId,
+                'sub_organization_id' => $letterTemplate->getAttribute('sub_organization_id'),
                 'actor_user_id' => $identity['user']['id'],
                 'action' => 'letter_template.deleted',
                 'subject_type' => LetterTemplate::class,
@@ -402,6 +522,7 @@ class TemplateController extends Controller
                 'changes' => [
                     'template_title' => $letterTemplate->getAttribute('title'),
                     'letter_type_id' => $letterTemplate->getAttribute('letter_type_id'),
+                    'sub_organization_id' => $letterTemplate->getAttribute('sub_organization_id'),
                     'before' => [
                         'title' => $letterTemplate->getAttribute('title'),
                         'status' => $templateStatus,
@@ -423,11 +544,23 @@ class TemplateController extends Controller
         Request $request,
         TemplateContentUploadStore $uploads,
         array $identity,
+        Collection $subOrganizations,
     ): array {
         $rules = [
             'title' => ['required', 'string', 'max:200'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'letter_type_id' => ['required', 'string', 'max:60', 'exists:letter.letter_types,id'],
+            'scope' => [
+                'required',
+                'string',
+                Rule::in(app(SubOrganizationCatalog::class)->templateScopeValues($subOrganizations)),
+            ],
+            'letter_type_id' => [
+                'required',
+                'string',
+                'max:60',
+                Rule::exists('letter.letter_types', 'id')
+                    ->where('organization_id', $identity['organization']['id']),
+            ],
             'tag' => ['nullable', 'string', 'max:80'],
             'fields_json' => ['required', 'string', 'max:20000'],
             'header_html' => ['nullable', 'string', 'max:7000000'],
@@ -525,6 +658,7 @@ class TemplateController extends Controller
                 ->where('id', $version->id)
                 ->where('organization_id', $organizationId)
                 ->update([
+                    'sub_organization_id' => $letterTemplate->getAttribute('sub_organization_id'),
                     'fields' => json_encode($fields, JSON_THROW_ON_ERROR),
                     'header_html' => $headerHtml,
                     'body_html' => $bodyHtml,
@@ -539,12 +673,14 @@ class TemplateController extends Controller
 
             AuditLog::query()->create([
                 'organization_id' => $organizationId,
+                'sub_organization_id' => $letterTemplate->getAttribute('sub_organization_id'),
                 'actor_user_id' => $identity['user']['id'],
                 'action' => 'letter_template.published',
                 'subject_type' => LetterTemplate::class,
                 'subject_id' => $letterTemplate->getKey(),
                 'changes' => [
                     'template_title' => $letterTemplate->getAttribute('title'),
+                    'sub_organization_id' => $letterTemplate->getAttribute('sub_organization_id'),
                     'version_id' => $version->id,
                     'version_no' => $version->version_no,
                     'before' => ['status' => $version->status],
@@ -556,5 +692,17 @@ class TemplateController extends Controller
         });
 
         return redirect()->route('templates.index')->with('status', __('Template published.'));
+    }
+
+    /**
+     * @return array{0: string, 1: string|null}
+     */
+    private function templateScope(string $selection): array
+    {
+        if ($selection === 'all' || $selection === 'organization') {
+            return [$selection, null];
+        }
+
+        return ['sub_organization', $selection];
     }
 }

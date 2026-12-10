@@ -9,6 +9,9 @@
         <h1>{{ __('Organization members') }}</h1>
         <p>{{ __('People and roles are read from the shared Syazna organization directory.') }}</p>
     </div>
+    @if ($canManageMembers)
+        <a class="action-button" href="{{ route('admin.members', ['drawer' => 'add']) }}">{{ __('Add user') }}</a>
+    @endif
 </section>
 
 <form class="filter-panel member-filter-panel" method="get" action="{{ route('admin.members') }}">
@@ -23,11 +26,23 @@
             <option value="{{ $value }}" @selected(($filters['role'] ?? '') === $value)>{{ __($label) }}</option>
         @endforeach
     </select>
-    <label class="sr-only" for="member-status">{{ __('Filter by membership status') }}</label>
-    <select class="form-input" id="member-status" name="status">
+    <label class="sr-only" for="member-status-filter">{{ __('Filter by membership status') }}</label>
+    <select class="form-input" id="member-status-filter" name="status">
         <option value="">{{ __('All membership statuses') }}</option>
         @foreach (['active' => 'Active', 'inactive' => 'Inactive'] as $value => $label)
             <option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ __($label) }}</option>
+        @endforeach
+    </select>
+    <label class="sr-only" for="member-placement-filter">{{ __('Filter by organization') }}</label>
+    <select class="form-input" id="member-placement-filter" name="placement">
+        <option value="">{{ __('All organizations') }}</option>
+        <option value="organization" @selected(($filters['placement'] ?? '') === 'organization')>
+            {{ __('Main organization: :organization', ['organization' => $identity['organization']['name']]) }}
+        </option>
+        @foreach ($subOrganizations as $subOrganization)
+            <option value="{{ $subOrganization->id }}" @selected(($filters['placement'] ?? '') === $subOrganization->id)>
+                {{ $subOrganization->name }}{{ $subOrganization->status === 'active' ? '' : ' ('.__('Inactive').')' }}
+            </option>
         @endforeach
     </select>
     <a class="secondary-button filter-reset" href="{{ route('admin.members') }}">{{ __('Reset filters') }}</a>
@@ -50,7 +65,7 @@
             <table class="workspace-table">
                 <thead>
                     <tr>
-                        <th>{{ __('Member') }}</th><th>{{ __('Organization role') }}</th><th>{{ __('Account') }}</th><th>{{ __('Membership') }}</th>
+                        <th>{{ __('Member') }}</th><th>{{ __('Organization placement') }}</th><th>{{ __('Organization role') }}</th><th>{{ __('Account') }}</th><th>{{ __('Membership') }}</th>
                         @if ($canManageMembers)<th>{{ __('Actions') }}</th>@endif
                     </tr>
                 </thead>
@@ -58,6 +73,7 @@
                     @foreach ($members as $member)
                         <tr>
                             <td><strong>{{ $member->name }}</strong><small>{{ $member->email }}</small></td>
+                            <td>{{ $member->sub_organization_name ?? __('Main organization: :organization', ['organization' => $identity['organization']['name']]) }}</td>
                             <td>{{ __(str($member->role)->replace('_', ' ')->title()->toString()) }}</td>
                             <td><span class="status-pill">{{ __(str($member->user_status)->title()->toString()) }}</span></td>
                             <td><span class="status-pill">{{ __(str($member->membership_status)->title()->toString()) }}</span></td>
@@ -78,18 +94,18 @@
     @endif
 </section>
 
-@if ($canManageMembers && $editingMember)
+@if ($canManageMembers && ($editingMember || $addingMember))
     <x-slide-over
         id="member-editor"
-        :title="__('Edit organization member')"
+        :title="$addingMember ? __('Add user to organization') : __('Edit organization member')"
         :open="$drawerOpen"
         data-url-key="drawer"
-        data-url-value="edit"
+        data-url-value="{{ $addingMember ? 'add' : 'edit' }}"
         data-url-cleanup="membership"
     >
         @php
             $memberWizardFields = [
-                1 => ['name'],
+                1 => $addingMember ? ['email', 'name'] : ['name'],
                 2 => ['identification_type', 'identification_number', 'phone_number', 'gender', 'marital_status', 'home_address'],
                 3 => ['role', 'status', 'sub_organization_id', 'department_id', 'employee_no', 'job_title_id', 'join_date', 'probation_end_date', 'is_executive'],
                 4 => ['supervisor_membership_id', 'manager_membership_id'],
@@ -108,12 +124,14 @@
             id="member-form"
             class="settings-form member-editor-form setup-wizard"
             method="post"
-            action="{{ route('admin.members.update', $editingMember->id) }}"
+            action="{{ $addingMember ? route('admin.members.store') : route('admin.members.update', $editingMember->id) }}"
             data-setup-wizard
             data-initial-step="{{ $memberWizardStep }}"
         >
             @csrf
-            @method('put')
+            @unless ($addingMember)
+                @method('put')
+            @endunless
             <ol class="setup-wizard-progress member-setup-progress" aria-label="{{ __('Member setup steps') }}">
                 <li data-wizard-progress>1 <span>{{ __('Account') }}</span></li>
                 <li data-wizard-progress>2 <span>{{ __('Personal') }}</span></li>
@@ -123,8 +141,17 @@
             <section class="setup-wizard-panel" data-wizard-step="1">
                 <div class="setup-wizard-intro">
                     <h3>{{ __('Account') }}</h3>
-                    <p>{{ __('Update the shared account profile and confirm the member’s name.') }}</p>
+                    <p>{{ $addingMember ? __('Enter an active Syazna account email and confirm the shared profile name. This adds the account to the organization; it does not create a new login.') : __('Update the shared account profile and confirm the member’s name.') }}</p>
                 </div>
+                @if ($addingMember)
+                    <div class="form-field">
+                        <label for="member-email">{{ __('Syazna account email') }}</label>
+                        <input class="form-input" id="member-email" name="email" type="email" value="{{ old('email') }}" maxlength="255" autocomplete="email" required>
+                        @error('email')
+                            <span class="field-error">{{ $message }}</span>
+                        @enderror
+                    </div>
+                @endif
                 <div class="form-field">
                     <label for="member-name">{{ __('Full name') }}</label>
                     <input class="form-input" id="member-name" name="name" value="{{ old('name', $editingMember->name ?? '') }}" maxlength="255" autocomplete="name" required>
@@ -220,7 +247,7 @@
                     </div>
                     <div class="form-field">
                         <label for="member-status">{{ __('Membership status') }}</label>
-                        <select class="form-input" id="member-status" name="status" required disabled>
+                        <select class="form-input" id="member-status" name="status" required>
                             <option value="active" @selected(old('status', $editingMember->status ?? 'active') === 'active')>{{ __('Active') }}</option>
                             <option value="inactive" @selected(old('status', $editingMember->status ?? 'active') === 'inactive')>{{ __('Inactive') }}</option>
                         </select>
@@ -229,9 +256,9 @@
                         @enderror
                     </div>
                     <div class="form-field">
-                        <label for="member-sub-organization">{{ __('Subsidiary') }}</label>
+                        <label for="member-sub-organization">{{ __('Organization placement') }}</label>
                         <select class="form-input" id="member-sub-organization" name="sub_organization_id" data-member-subsidiary>
-                            <option value="">{{ __('Organization-wide') }}</option>
+                            <option value="" @selected(old('sub_organization_id', $editingMember->sub_organization_id ?? '') === '')>{{ __('Main organization: :organization', ['organization' => $identity['organization']['name']]) }}</option>
                             @foreach ($subOrganizations as $subOrganization)
                                 <option value="{{ $subOrganization->id }}" @selected(old('sub_organization_id', $editingMember->sub_organization_id ?? '') === $subOrganization->id)>
                                     {{ $subOrganization->name }}{{ $subOrganization->status === 'active' ? '' : ' ('.__('Inactive').')' }}
@@ -348,7 +375,7 @@
                 <button class="secondary-button" type="button" data-slide-over-close>{{ __('Cancel') }}</button>
                 <button class="secondary-button" type="button" data-wizard-prev hidden>{{ __('Back') }}</button>
                 <button class="action-button" type="button" data-wizard-next>{{ __('Continue') }}</button>
-                <button class="action-button" type="submit" form="member-form" data-wizard-submit hidden>{{ __('Save member') }}</button>
+                <button class="action-button" type="submit" form="member-form" data-wizard-submit hidden>{{ $addingMember ? __('Add user') : __('Save member') }}</button>
             </div>
         </x-slot>
     </x-slide-over>

@@ -1,11 +1,12 @@
 <?php
 
+use App\Http\Middleware\EnsureLetterAccess;
+use App\Http\Middleware\EnsureSystemMaintenanceAccess;
+use App\Http\Middleware\SetLetterLocale;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
-use App\Http\Middleware\EnsureLetterAccess;
-use App\Http\Middleware\SetLetterLocale;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [SetLetterLocale::class]);
         $middleware->alias([
             'letter.access' => EnsureLetterAccess::class,
+            'letter.maintenance' => EnsureSystemMaintenanceAccess::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

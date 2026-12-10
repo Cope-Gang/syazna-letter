@@ -9,7 +9,21 @@ const imageDataPattern = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]
 const maxImageBytes = 5_000_000;
 const maxTemplateContentBytes = 7_000_000;
 const uploadChunkBytes = 2_600;
-const fieldTypes = ['text', 'textarea', 'date', 'number'];
+const fieldTypes = ['text', 'textarea', 'date', 'number', 'tel'];
+const memberDataFields = [
+    { key: 'employee_no', label: 'Employee number', type: 'text' },
+    { key: 'job_title', label: 'Job title', type: 'text' },
+    { key: 'department', label: 'Department', type: 'text' },
+    { key: 'probation_end_date', label: 'Probation end date', type: 'date' },
+    { key: 'join_date', label: 'Join date', type: 'date' },
+    { key: 'gender', label: 'Gender', type: 'text' },
+    { key: 'marital_status', label: 'Marital status', type: 'text' },
+    { key: 'home_address', label: 'Home address', type: 'textarea' },
+    { key: 'last_working_date', label: 'Last working date', type: 'date' },
+    { key: 'phone_number', label: 'Phone number', type: 'tel' },
+    { key: 'identification_number', label: 'Identification number', type: 'text' },
+];
+const memberDataFieldByKey = new Map(memberDataFields.map((field) => [field.key, field]));
 const editorFontFamilies = ['Times New Roman', 'Arial', 'Calibri', 'Georgia', 'Courier New', 'Verdana'];
 const editorFontSizes = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '32pt', '36pt'];
 const defaultSectionFontSizes = { header: '10pt', body: '11pt', footer: '10pt' };
@@ -172,11 +186,13 @@ const parseTemplateFields = (json) => {
 
         return fields.map((field) => {
             const value = field && typeof field === 'object' ? field : {};
+            const key = String(value.key ?? '');
+            const memberDataField = memberDataFieldByKey.get(key);
             return {
-                key: String(value.key ?? ''),
+                key,
                 label: String(value.label ?? ''),
-                type: fieldTypes.includes(value.type) ? value.type : 'text',
-                required: value.required === true,
+                type: memberDataField?.type ?? (fieldTypes.includes(value.type) ? value.type : 'text'),
+                required: memberDataField !== undefined || value.required === true,
             };
         });
     } catch (error) {
@@ -778,14 +794,56 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     };
 
+    const updateMemberDataOptions = () => {
+        const memberFieldSelect = form.querySelector('[data-member-data-field-select]');
+        if (!(memberFieldSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+
+        const existingKeys = new Set(
+            [...fieldList.querySelectorAll('[data-field-key]')]
+                .map((input) => input.value.trim())
+                .filter(Boolean),
+        );
+        [...memberFieldSelect.options].forEach((option) => {
+            if (option.value) {
+                option.disabled = existingKeys.has(option.value);
+            }
+        });
+    };
+
     const syncFields = () => {
         const rows = [...fieldList.querySelectorAll('[data-template-field-row]')];
-        const nextFields = rows.map((row) => ({
-            key: row.querySelector('[data-field-key]')?.value.trim() ?? '',
-            label: row.querySelector('[data-field-label]')?.value.trim() ?? '',
-            type: row.querySelector('[data-field-type]')?.value ?? 'text',
-            required: row.querySelector('[data-field-required]')?.checked ?? false,
-        }));
+        const nextFields = rows.map((row) => {
+            const key = row.querySelector('[data-field-key]')?.value.trim() ?? '';
+            const memberDataField = memberDataFieldByKey.get(key);
+            const keyInput = row.querySelector('[data-field-key]');
+            const labelInput = row.querySelector('[data-field-label]');
+            const typeSelect = row.querySelector('[data-field-type]');
+            const requiredInput = row.querySelector('[data-field-required]');
+
+            if (memberDataField) {
+                if (keyInput instanceof HTMLInputElement) {
+                    keyInput.readOnly = true;
+                }
+                if (typeSelect instanceof HTMLSelectElement) {
+                    typeSelect.value = memberDataField.type;
+                    typeSelect.disabled = true;
+                }
+                if (requiredInput instanceof HTMLInputElement) {
+                    requiredInput.checked = true;
+                    requiredInput.disabled = true;
+                }
+            }
+            row.classList.toggle('template-field-member-data', memberDataField !== undefined);
+
+            return {
+                key,
+                label: labelInput?.value.trim() ?? '',
+                type: memberDataField?.type ?? typeSelect?.value ?? 'text',
+                required: memberDataField !== undefined || requiredInput?.checked === true,
+            };
+        });
 
         const duplicateKeys = nextFields.some((field, index) => (
             field.key && nextFields.findIndex((other) => other.key === field.key) !== index
@@ -793,6 +851,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         fields.splice(0, fields.length, ...nextFields);
         fieldsJson.value = JSON.stringify(fields);
         updatePlaceholderSelects();
+        updateMemberDataOptions();
 
         if (duplicateKeys) {
             setFeedback(letterText('Request field keys must be unique.'), true);
@@ -807,6 +866,12 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         row.className = 'template-field-row';
         row.dataset.templateFieldRow = '';
         const isRecipientNameField = field.key === 'recipient_name';
+        const memberDataField = memberDataFieldByKey.get(field.key);
+        const resolvedField = memberDataField
+            ? { ...field, label: field.label || letterText(memberDataField.label), type: memberDataField.type, required: true }
+            : field;
+        const isMemberDataField = memberDataField !== undefined;
+        row.classList.toggle('template-field-member-data', isMemberDataField);
         row.classList.toggle('template-field-identity', isRecipientNameField);
 
         const labelField = document.createElement('label');
@@ -816,7 +881,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         labelInput.type = 'text';
         labelInput.maxLength = 100;
         labelInput.required = true;
-        labelInput.value = field.label;
+        labelInput.value = resolvedField.label;
         labelInput.placeholder = letterText('Field label');
         labelInput.setAttribute('aria-label', letterText('Field label'));
         labelInput.dataset.fieldLabel = '';
@@ -831,8 +896,8 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         keyInput.pattern = '[a-z][a-z0-9_]{0,49}';
         keyInput.title = letterText('Start with a lowercase letter; use lowercase letters, numbers, and underscores.');
         keyInput.required = true;
-        keyInput.readOnly = isRecipientNameField;
-        keyInput.value = field.key;
+        keyInput.readOnly = isRecipientNameField || isMemberDataField;
+        keyInput.value = resolvedField.key;
         keyInput.placeholder = letterText('Placeholder key');
         keyInput.setAttribute('aria-label', letterText('Placeholder key'));
         keyInput.dataset.fieldKey = '';
@@ -842,19 +907,19 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         typeField.className = 'template-field-control template-field-type-control';
         const typeSelect = document.createElement('select');
         typeSelect.className = 'form-input';
-        typeSelect.disabled = isRecipientNameField;
+        typeSelect.disabled = isRecipientNameField || isMemberDataField;
         typeSelect.setAttribute('aria-label', letterText('Input type'));
         typeSelect.dataset.fieldType = '';
         fieldTypes.forEach((type) => typeSelect.add(new Option(letterText(type[0].toUpperCase() + type.slice(1)), type)));
-        typeSelect.value = field.type;
+        typeSelect.value = resolvedField.type;
         typeField.append(typeSelect);
 
         const requiredLabel = document.createElement('label');
         requiredLabel.className = 'template-field-required';
         const requiredInput = document.createElement('input');
         requiredInput.type = 'checkbox';
-        requiredInput.checked = isRecipientNameField || field.required;
-        requiredInput.disabled = isRecipientNameField;
+        requiredInput.checked = isRecipientNameField || isMemberDataField || resolvedField.required;
+        requiredInput.disabled = isRecipientNameField || isMemberDataField;
         requiredInput.setAttribute('aria-label', letterText('Required'));
         requiredInput.dataset.fieldRequired = '';
         requiredLabel.append(requiredInput, document.createTextNode(` ${letterText('Required')}`));
@@ -1054,6 +1119,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     };
 
     fields.forEach((field) => addFieldRow(field));
+    updateMemberDataOptions();
     if (fields.length === 0) {
         setFeedback(letterText('Could not read the saved request fields. Add them again before saving.'), true);
     }
@@ -1605,6 +1671,27 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     form.querySelector('[data-add-template-field]')?.addEventListener('click', () => {
         const index = fieldList.children.length + 1;
         addFieldRow({ key: `field_${index}`, label: letterText('New field'), type: 'text', required: false });
+        syncFields();
+        fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
+    });
+
+    form.querySelector('[data-add-member-data-field]')?.addEventListener('click', () => {
+        const memberFieldSelect = form.querySelector('[data-member-data-field-select]');
+        if (!(memberFieldSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+
+        const memberDataField = memberDataFieldByKey.get(memberFieldSelect.value);
+        if (!memberDataField || fields.some((field) => field.key === memberDataField.key)) {
+            return;
+        }
+
+        addFieldRow({
+            ...memberDataField,
+            label: letterText(memberDataField.label),
+            required: true,
+        });
+        memberFieldSelect.value = '';
         syncFields();
         fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
     });

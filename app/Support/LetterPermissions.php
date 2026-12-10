@@ -29,7 +29,7 @@ final class LetterPermissions
             'letter.templates.view',
         ];
 
-        if ($isSuperAdmin || in_array($role, ['admin', 'hr'], true)) {
+        if ($isSuperAdmin || \in_array($role, ['admin', 'hr'], true)) {
             $permissions = [
                 ...$permissions,
                 'letter.templates.manage',
@@ -54,6 +54,7 @@ final class LetterPermissions
     public function allows(?array $identity, string $permission): bool
     {
         return $identity !== null
-            && in_array($permission, $identity['permissions'] ?? [], true);
+            && (($identity['user']['is_super_admin'] ?? false) === true
+                || \in_array($permission, $identity['permissions'] ?? [], true));
     }
 }

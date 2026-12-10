@@ -6,9 +6,59 @@ use App\Models\AuditLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class MemberManagementController extends Controller
 {
+    public function store(Request $request): RedirectResponse
+    {
+        $identity = $request->attributes->get('letter.identity');
+        $this->authorizeMemberManagement($identity);
+        $core = DB::connection('core');
+        $organizationId = $identity['organization']['id'];
+
+        $validated = $request->validate($this->memberRules($request, $identity, null, true));
+
+        $user = $core->table('users')
+            ->whereRaw('LOWER(email) = ?', [strtolower($validated['email'])])
+            ->first(['id', 'name', 'status']);
+        abort_if($user === null, 404);
+        abort_if($user->status !== 'active', 409);
+
+        $membershipId = (string) Str::ulid();
+        $membershipData = $this->membershipData($validated);
+        $now = now();
+        $core->transaction(function () use ($core, $membershipId, $organizationId, $user, $membershipData, $validated, $now): void {
+            $core->table('memberships')->insert([
+                'id' => $membershipId,
+                'organization_id' => $organizationId,
+                'user_id' => $user->id,
+            ] + $membershipData + [
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            if ($user->name !== $validated['name']) {
+                $core->table('users')
+                    ->where('id', $user->id)
+                    ->update(['name' => $validated['name'], 'updated_at' => $now]);
+            }
+        });
+
+        if ($user->name !== $validated['name']) {
+            $this->recordChange('user.updated', $identity, $user->id, [
+                'before' => ['name' => $user->name],
+                'after' => ['name' => $validated['name']],
+            ], $request, 'user');
+        }
+
+        $this->recordChange('membership.created', $identity, $membershipId, [
+            'after' => $this->membershipAuditData($validated),
+        ], $request);
+
+        return redirect()->route('admin.members')->with('status', __('User added to organization.'));
+    }
+
     public function update(Request $request, string $membership): RedirectResponse
     {
         $identity = $request->attributes->get('letter.identity');
@@ -91,13 +141,47 @@ class MemberManagementController extends Controller
      * @param  array<string, mixed>  $identity
      * @return array<string, array<int, mixed>>
      */
-    private function memberRules(Request $request, array $identity, string $membershipId): array
+    private function memberRules(Request $request, array $identity, ?string $membershipId, bool $creating = false): array
     {
         $core = DB::connection('core');
         $organizationId = $identity['organization']['id'];
+        $emailRules = ['sometimes', 'prohibited'];
+
+        if ($creating) {
+            $emailRules = [
+                'bail',
+                'required',
+                'email',
+                'max:255',
+                function (string $_attribute, mixed $value, \Closure $fail) use ($core, $organizationId): void {
+                    $user = $core->table('users')
+                        ->whereRaw('LOWER(email) = ?', [strtolower((string) $value)])
+                        ->first(['id', 'status']);
+
+                    if ($user === null) {
+                        $fail(__('No Syazna account was found for this email.'));
+
+                        return;
+                    }
+
+                    if ($user->status !== 'active') {
+                        $fail(__('This Syazna account is inactive and cannot be added.'));
+
+                        return;
+                    }
+
+                    if ($core->table('memberships')
+                        ->where('organization_id', $organizationId)
+                        ->where('user_id', $user->id)
+                        ->exists()) {
+                        $fail(__('This user is already a member of this organization.'));
+                    }
+                },
+            ];
+        }
 
         return [
-            'email' => ['sometimes', 'prohibited'],
+            'email' => $emailRules,
             'name' => ['required', 'string', 'max:255'],
             'role' => ['required', 'in:'.implode(',', $this->assignableRoles($identity))],
             'status' => ['required', 'in:active,inactive'],
@@ -163,7 +247,9 @@ class MemberManagementController extends Controller
                     $query = $core->table('memberships')
                         ->where('organization_id', $organizationId)
                         ->where('id', $value);
-                    $query->where('id', '!=', $membershipId);
+                    if ($membershipId !== null) {
+                        $query->where('id', '!=', $membershipId);
+                    }
                     if (! $query->exists()) {
                         $fail('The selected supervisor must be another member of this organization.');
                     }
@@ -180,7 +266,9 @@ class MemberManagementController extends Controller
                     $query = $core->table('memberships')
                         ->where('organization_id', $organizationId)
                         ->where('id', $value);
-                    $query->where('id', '!=', $membershipId);
+                    if ($membershipId !== null) {
+                        $query->where('id', '!=', $membershipId);
+                    }
                     if (! $query->exists()) {
                         $fail('The selected manager must be another member of this organization.');
                     }

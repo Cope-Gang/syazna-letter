@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Support\LetterTypeCatalog;
+use App\Support\SubOrganizationCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -14,21 +16,43 @@ class GeneratedLetterController extends Controller
 {
     public function index(Request $request): View
     {
+        $identity = $request->attributes->get('letter.identity');
+        $organizationId = $identity['organization']['id'];
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization($organizationId);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'format' => ['nullable', 'string', 'max:20'],
-            'category' => ['nullable', 'string', 'max:40', 'exists:letter.letter_type_categories,id'],
-            'letter_type_id' => ['nullable', 'string', 'max:60', 'exists:letter.letter_types,id'],
+            'category' => [
+                'nullable',
+                'string',
+                'max:40',
+                Rule::exists('letter.letter_type_categories', 'id')->where('organization_id', $organizationId),
+            ],
+            'letter_type_id' => [
+                'nullable',
+                'string',
+                'max:60',
+                Rule::exists('letter.letter_types', 'id')->where('organization_id', $organizationId),
+            ],
+            'scope' => [
+                'nullable',
+                'string',
+                Rule::in(app(SubOrganizationCatalog::class)->selectionValues($subOrganizations)),
+            ],
         ]);
-        $identity = $request->attributes->get('letter.identity');
-        $organizationId = $identity['organization']['id'];
         $letterQuery = DB::connection('letter')->table('generated_letters')
             ->join('letter_templates', function ($join): void {
                 $join->on('letter_templates.id', '=', 'generated_letters.template_id')
                     ->on('letter_templates.organization_id', '=', 'generated_letters.organization_id');
             })
-            ->leftJoin('letter_types', 'letter_types.id', '=', 'letter_templates.letter_type_id')
-            ->leftJoin('letter_type_categories', 'letter_type_categories.id', '=', 'letter_types.category_id')
+            ->leftJoin('letter_types', function ($join): void {
+                $join->on('letter_types.id', '=', 'letter_templates.letter_type_id')
+                    ->on('letter_types.organization_id', '=', 'letter_templates.organization_id');
+            })
+            ->leftJoin('letter_type_categories', function ($join): void {
+                $join->on('letter_type_categories.id', '=', 'letter_types.category_id')
+                    ->on('letter_type_categories.organization_id', '=', 'letter_types.organization_id');
+            })
             ->leftJoin('letter_template_versions', function ($join): void {
                 $join->on('letter_template_versions.id', '=', 'generated_letters.template_version_id')
                     ->on('letter_template_versions.template_id', '=', 'generated_letters.template_id')
@@ -37,6 +61,7 @@ class GeneratedLetterController extends Controller
             ->where('generated_letters.organization_id', $organizationId)
             ->select([
                 'generated_letters.id',
+                'generated_letters.sub_organization_id',
                 'generated_letters.recipient_name_snapshot',
                 'generated_letters.output_format',
                 'generated_letters.rendered_document_path',
@@ -70,10 +95,25 @@ class GeneratedLetterController extends Controller
             $letterQuery->where('letter_templates.letter_type_id', $filters['letter_type_id']);
         }
 
+        if (($filters['scope'] ?? null) === 'organization') {
+            $letterQuery->whereNull('generated_letters.sub_organization_id');
+        } elseif (! empty($filters['scope'])) {
+            $letterQuery->where('generated_letters.sub_organization_id', $filters['scope']);
+        }
+
         $letters = $letterQuery
             ->orderByDesc('generated_letters.generated_at')
             ->paginate(15)
             ->withQueryString();
+        $subOrganizationsById = $subOrganizations->keyBy('id');
+        $letters->getCollection()->transform(function (object $letter) use ($subOrganizationsById): object {
+            $subOrganization = $subOrganizationsById->get($letter->sub_organization_id);
+            $letter->scope_name = $letter->sub_organization_id === null
+                ? __('Organization-wide')
+                : ($subOrganization->name ?? __('Unavailable'));
+
+            return $letter;
+        });
         $creatorIds = $letters->getCollection()
             ->pluck('created_by_user_id')
             ->filter()
@@ -94,10 +134,17 @@ class GeneratedLetterController extends Controller
         });
 
         $catalog = app(LetterTypeCatalog::class);
-        $categories = $catalog->categories();
-        $letterTypes = $catalog->types();
+        $categories = $catalog->categories($organizationId);
+        $letterTypes = $catalog->types($organizationId);
 
-        return view('letter.generated-letters.index', compact('identity', 'letters', 'filters', 'categories', 'letterTypes'));
+        return view('letter.generated-letters.index', compact(
+            'identity',
+            'letters',
+            'filters',
+            'categories',
+            'letterTypes',
+            'subOrganizations',
+        ));
     }
 
     public function preview(Request $request, string $generatedLetter): StreamedResponse

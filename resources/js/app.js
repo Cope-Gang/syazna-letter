@@ -5,8 +5,30 @@ const dashboardLayout = document.querySelector('.dashboard-layout');
 const isAuthPage = document.body.classList.contains('auth-page');
 const sidebarToggleButtons = [...document.querySelectorAll('[data-sidebar-toggle]')];
 
-document.querySelectorAll('form.filter-panel').forEach((form) => {
+document.querySelectorAll('form.filter-panel').forEach((form, index) => {
     let searchTimeout;
+    const fields = document.createElement('div');
+    fields.className = 'filter-fields';
+    fields.id = `filter-fields-${index + 1}`;
+    while (form.firstChild) {
+        fields.append(form.firstChild);
+    }
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'filter-toggle';
+    toggle.setAttribute('aria-controls', fields.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.textContent = letterText('Show filters');
+    toggle.addEventListener('click', () => {
+        const expanded = toggle.getAttribute('aria-expanded') !== 'true';
+        form.classList.toggle('is-expanded', expanded);
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.textContent = letterText(expanded ? 'Hide filters' : 'Show filters');
+    });
+
+    form.classList.add('filter-disclosed');
+    form.append(toggle, fields);
 
     const submitFilters = () => {
         window.clearTimeout(searchTimeout);
@@ -189,6 +211,11 @@ document.querySelectorAll('[data-organization-switcher]').forEach((switcher) => 
         return;
     }
 
+    document.body.append(menu);
+    if (backdrop instanceof HTMLElement) {
+        document.body.append(backdrop);
+    }
+
     const setOpen = (open) => {
         menu.hidden = !open;
         if (backdrop instanceof HTMLElement) {
@@ -217,7 +244,12 @@ document.querySelectorAll('[data-organization-switcher]').forEach((switcher) => 
     });
 
     document.addEventListener('click', (event) => {
-        if (event.target instanceof Node && !switcher.contains(event.target) && !menu.hidden) {
+        if (
+            event.target instanceof Node
+            && !switcher.contains(event.target)
+            && !menu.contains(event.target)
+            && !menu.hidden
+        ) {
             setOpen(false);
         }
     });
@@ -278,6 +310,67 @@ document.querySelectorAll('[data-member-subsidiary]').forEach((subsidiarySelect)
 
     subsidiarySelect.addEventListener('change', updateScopedOptions);
     updateScopedOptions();
+});
+
+document.querySelectorAll('[data-recipient-data-url]').forEach((form) => {
+    const recipientSelect = form.querySelector('select[name="field_values[recipient_name]"]');
+    const feedback = form.querySelector('[data-recipient-data-feedback]');
+    const fields = [...form.querySelectorAll('[data-member-data-field]')];
+
+    if (!(recipientSelect instanceof HTMLSelectElement)
+        || !(feedback instanceof HTMLElement)
+        || fields.length === 0) {
+        console.error('Recipient data fields are missing required form controls.');
+        return;
+    }
+
+    let activeRequest = 0;
+    const loadRecipientData = async () => {
+        const requestNumber = ++activeRequest;
+        fields.forEach((field) => {
+            field.value = '';
+        });
+        feedback.hidden = true;
+        feedback.textContent = '';
+
+        if (!recipientSelect.value) {
+            return;
+        }
+
+        const url = new URL(form.dataset.recipientDataUrl, window.location.origin);
+        url.searchParams.set('template_version_id', form.dataset.templateVersionId ?? '');
+        url.searchParams.set('recipient_membership_id', recipientSelect.value);
+
+        try {
+            const response = await fetch(url, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json' },
+            });
+            const payload = await response.json();
+            if (!response.ok) {
+                throw new Error(payload.message ?? `Request failed with status ${response.status}.`);
+            }
+            if (requestNumber !== activeRequest) {
+                return;
+            }
+
+            fields.forEach((field) => {
+                const value = payload.values?.[field.dataset.memberDataField];
+                field.value = typeof value === 'string' ? value : '';
+            });
+        } catch (error) {
+            console.error('Unable to load recipient member data.', error);
+            if (requestNumber === activeRequest) {
+                feedback.textContent = letterText('Unable to load recipient details. Please try again.');
+                feedback.hidden = false;
+            }
+        }
+    };
+
+    recipientSelect.addEventListener('change', loadRecipientData);
+    if (recipientSelect.value) {
+        loadRecipientData();
+    }
 });
 
 const setSlideOverUrl = (dialog, open) => {
@@ -366,11 +459,17 @@ document.querySelectorAll('[data-slug-source]').forEach((source) => {
     }
 
     let manuallyEdited = target.value !== '';
-    source.addEventListener('input', () => {
+    const updateSlug = () => {
         if (!manuallyEdited) {
-            target.value = slugify(source.value);
+            const slug = slugify(source.value);
+            const maxLength = Number.parseInt(target.dataset.slugMax ?? '', 10);
+            target.value = Number.isInteger(maxLength) && maxLength > 0
+                ? slug.slice(0, maxLength).replace(/-+$/g, '')
+                : slug;
         }
-    });
+    };
+    updateSlug();
+    source.addEventListener('input', updateSlug);
     target.addEventListener('input', () => {
         manuallyEdited = target.value !== slugify(source.value);
     });
@@ -446,4 +545,47 @@ document.querySelectorAll('[data-setup-wizard]').forEach((form) => {
     });
 
     renderStep();
+});
+
+document.querySelectorAll('[data-toast]').forEach((toast) => {
+    let dismissTimeout;
+    let dismissed = false;
+
+    const clearDismissTimeout = () => {
+        window.clearTimeout(dismissTimeout);
+        dismissTimeout = undefined;
+    };
+    const dismiss = () => {
+        if (dismissed) {
+            return;
+        }
+
+        dismissed = true;
+        clearDismissTimeout();
+        toast.classList.add('is-dismissed');
+        window.setTimeout(() => {
+            const region = toast.parentElement;
+            toast.remove();
+            if (region?.classList.contains('toast-region') && !region.querySelector('[data-toast]')) {
+                region.remove();
+            }
+        }, 180);
+    };
+    const scheduleDismiss = () => {
+        clearDismissTimeout();
+        if (!dismissed && toast.dataset.toastPersistent !== 'true') {
+            dismissTimeout = window.setTimeout(dismiss, 7000);
+        }
+    };
+
+    toast.querySelector('[data-toast-dismiss]')?.addEventListener('click', dismiss);
+    toast.addEventListener('mouseenter', clearDismissTimeout);
+    toast.addEventListener('mouseleave', scheduleDismiss);
+    toast.addEventListener('focusin', clearDismissTimeout);
+    toast.addEventListener('focusout', (event) => {
+        if (!(event.relatedTarget instanceof Node) || !toast.contains(event.relatedTarget)) {
+            scheduleDismiss();
+        }
+    });
+    scheduleDismiss();
 });

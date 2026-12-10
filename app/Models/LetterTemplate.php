@@ -13,6 +13,8 @@ class LetterTemplate extends Model
 
     protected $fillable = [
         'organization_id',
+        'sub_organization_id',
+        'scope',
         'title',
         'description',
         'category',

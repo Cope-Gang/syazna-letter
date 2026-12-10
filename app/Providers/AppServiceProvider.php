@@ -24,12 +24,20 @@ class AppServiceProvider extends ServiceProvider
             Gate::define($permission, function (User $user) use ($permission): bool {
                 $identity = request()->attributes->get('letter.identity');
 
-                if (! is_array($identity) || ($identity['user']['id'] ?? null) !== $user->getAuthIdentifier()) {
+                if (! \is_array($identity) || ($identity['user']['id'] ?? null) !== $user->getAuthIdentifier()) {
                     return false;
                 }
 
                 return app(LetterPermissions::class)->allows($identity, $permission);
             });
         }
+
+        Gate::define('letter.system.maintenance', function (User $user): bool {
+            $identity = request()->attributes->get('letter.identity');
+
+            return \is_array($identity)
+                && ($identity['user']['id'] ?? null) === $user->getAuthIdentifier()
+                && ($identity['user']['is_super_admin'] ?? false) === true;
+        });
     }
 }

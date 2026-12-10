@@ -8,9 +8,11 @@ use App\Http\Controllers\Letter\TemplateController;
 use App\Http\Controllers\Letter\TemplateDownloadController;
 use App\Http\Controllers\LetterRequestController;
 use App\Http\Controllers\LocaleSwitchController;
+use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\MemberManagementController;
 use App\Http\Controllers\OrganizationsController;
 use App\Http\Controllers\OrganizationSwitchController;
+use App\Http\Controllers\SystemMaintenanceController;
 use App\Http\Controllers\WorkspaceController;
 use App\Models\LetterTemplate;
 use Illuminate\Support\Facades\Route;
@@ -19,8 +21,46 @@ Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('l
 Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('guest')->name('login.store');
 Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->middleware('auth')->name('logout');
 
-Route::middleware('letter.access')->group(function () {
+Route::middleware(['letter.access', 'letter.maintenance'])->group(function () {
     Route::get('/', [WorkspaceController::class, 'dashboard'])->name('home');
+    Route::get('/system-maintenance', [SystemMaintenanceController::class, 'show'])
+        ->name('system.maintenance');
+    Route::get('/maintenance', [MaintenanceController::class, 'index'])
+        ->middleware('can:letter.system.maintenance')
+        ->name('maintenance.index');
+    Route::patch('/maintenance/system-mode', [MaintenanceController::class, 'updateSystemMaintenanceMode'])
+        ->middleware('can:letter.system.maintenance')
+        ->name('maintenance.system-mode');
+    Route::post('/maintenance/categories', [MaintenanceController::class, 'storeCategory'])
+        ->middleware('can:letter.system.maintenance')
+        ->name('maintenance.categories.store');
+    Route::put('/maintenance/categories/{category}', [MaintenanceController::class, 'updateCategory'])
+        ->middleware('can:letter.system.maintenance')
+        ->where('category', '[a-z0-9][a-z0-9-]{0,39}')
+        ->name('maintenance.categories.update');
+    Route::delete('/maintenance/categories/{category}', [MaintenanceController::class, 'destroyCategory'])
+        ->middleware('can:letter.system.maintenance')
+        ->where('category', '[a-z0-9][a-z0-9-]{0,39}')
+        ->name('maintenance.categories.destroy');
+    Route::patch('/maintenance/categories/{category}/status', [MaintenanceController::class, 'updateCategoryStatus'])
+        ->middleware('can:letter.system.maintenance')
+        ->where('category', '[a-z0-9][a-z0-9-]{0,39}')
+        ->name('maintenance.categories.status');
+    Route::post('/maintenance/types', [MaintenanceController::class, 'storeType'])
+        ->middleware('can:letter.system.maintenance')
+        ->name('maintenance.types.store');
+    Route::put('/maintenance/types/{type}', [MaintenanceController::class, 'updateType'])
+        ->middleware('can:letter.system.maintenance')
+        ->where('type', '[a-z0-9][a-z0-9-]{0,59}')
+        ->name('maintenance.types.update');
+    Route::delete('/maintenance/types/{type}', [MaintenanceController::class, 'destroyType'])
+        ->middleware('can:letter.system.maintenance')
+        ->where('type', '[a-z0-9][a-z0-9-]{0,59}')
+        ->name('maintenance.types.destroy');
+    Route::patch('/maintenance/types/{type}/status', [MaintenanceController::class, 'updateTypeStatus'])
+        ->middleware('can:letter.system.maintenance')
+        ->where('type', '[a-z0-9][a-z0-9-]{0,59}')
+        ->name('maintenance.types.status');
     Route::post('/locale/switch', LocaleSwitchController::class)->name('locale.switch');
     Route::post('/organizations/switch', OrganizationSwitchController::class)->name('organizations.switch');
     Route::get('/syazna/organizations', [OrganizationsController::class, 'index'])
@@ -108,6 +148,9 @@ Route::middleware('letter.access')->group(function () {
     Route::get('/letters/request/{template}', [LetterRequestController::class, 'create'])
         ->where('template', '[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}')
         ->name('letter-requests.create');
+    Route::get('/letters/request/{template}/recipient-data', [LetterRequestController::class, 'recipientData'])
+        ->where('template', '[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}')
+        ->name('letter-requests.recipient-data');
     Route::post('/letters/request/{template}', [LetterRequestController::class, 'store'])
         ->where('template', '[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}')
         ->name('letter-requests.store');
@@ -136,6 +179,9 @@ Route::middleware('letter.access')->group(function () {
     Route::get('/administration/members', [WorkspaceController::class, 'members'])
         ->middleware('can:letter.members.view')
         ->name('admin.members');
+    Route::post('/administration/members', [MemberManagementController::class, 'store'])
+        ->middleware('can:letter.members.view')
+        ->name('admin.members.store');
     Route::put('/administration/members/{membership}', [MemberManagementController::class, 'update'])
         ->middleware('can:letter.members.view')
         ->where('membership', '[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}')

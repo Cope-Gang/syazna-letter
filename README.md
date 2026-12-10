@@ -46,8 +46,9 @@ only the Letter session.
 
 The authenticated workspace uses separate pages for Dashboard, Templates,
 Create a letter, Generated letters, Members, Departments, Roles & permissions,
-Activity log, Organizations, My account, and Help. The sidebar groups these
-pages under MAIN, ADMINISTRATION, and SYAZNA. Global super administrators can
+Activity log, Organizations, My account, Help, and Super-Admin-only
+Maintenance. The sidebar groups these pages under MAIN, ADMINISTRATION,
+SYAZNA, and SYSTEM. Global super administrators can
 select any active organization from the workspace picker; other users see their
 active organization as a badge.
 
@@ -61,10 +62,47 @@ letter, users select an active organization member as the recipient. Only
 global super administrators can manage organizations, change organization
 names/industries, or switch the managed organization.
 
+Template authors can add member data fields for employee number, job title,
+department, probation end date, join date, gender, marital status, home address,
+last working date, phone number, and identification number. The letter form
+shows only fields used as placeholders, loads their saved values from the
+selected recipient, and keeps those values read-only. A used member data field
+is required; date fields use date inputs, phone numbers use telephone inputs,
+and home addresses use a multiline field.
+
+## System maintenance
+
+After signing in with an active organization context, a Super Admin can open
+Maintenance from the SYSTEM navigation group. Categories, letter types,
+maintenance mode, and their audit history are scoped to the selected
+organization. A new install starts with empty organization catalogs. Create
+categories first, then add and activate letter types before creating templates.
+Category lists are sorted by name, and letter-type lists are sorted
+alphabetically. Identifiers are generated from display names and remain fixed
+after creation. Unused letter types can be permanently deleted; categories
+can be deleted when no templates use them, and deletion also removes their
+letter types. Deactivation preserves existing template and generated-letter
+references. Super Admins can use the same identifier in different
+organizations without sharing the catalog entries. Maintenance changes are
+audited with the organization, actor, record, action, and timestamp.
+Organization administrators cannot access this area or its endpoints.
+
+The same page can enable maintenance mode for the selected organization. Users
+can still sign in, but non-Super-Admins in that organization are shown a
+maintenance notice until a Super Admin disables the mode. Other organizations
+remain available. Super Admins retain access to the workspace and the
+Maintenance page. The mode is off by default until a Super Admin enables it.
+
 Generated-letter tracking uses the existing `generated_letters`,
 `letter_template_versions`, and `letter_templates` records. The list is scoped
 to the active organization and omits recipient snapshots and field values.
 Available rendered files are downloaded through the private Letter storage
 disk.
+
+Templates and generated letters can be assigned organization-wide or to an
+active subsidiary. Template, letter-creation, and generated-letter lists
+include a scope filter and show the selected scope. The scope selected when a
+letter is generated is stored on the generated letter independently of the
+template's scope.
 
 Follow the staged checklist in [the Laravel implementation plan](../plan-laravel.md).

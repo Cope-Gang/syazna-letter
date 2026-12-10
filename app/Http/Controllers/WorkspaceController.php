@@ -5,12 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Support\LetterPermissions;
+use App\Support\LetterTypeCatalog;
+use App\Support\SubOrganizationCatalog;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -32,10 +35,12 @@ class WorkspaceController extends Controller
                 ->where('organization_id', $organizationId)
                 ->count()
             : null;
+        $activeLetterTypeCount = app(LetterTypeCatalog::class)->types($organizationId)->count();
 
         return view('letter.home', [
             'identity' => $identity,
             'templateCount' => (clone $templates)->count(),
+            'activeLetterTypeCount' => $activeLetterTypeCount,
             'draftCount' => (clone $templates)->where('status', 'draft')->count(),
             'publishedCount' => (clone $templates)->where('status', 'published')->count(),
             'activeMemberCount' => $activeMembers,
@@ -45,20 +50,35 @@ class WorkspaceController extends Controller
 
     public function members(Request $request): View
     {
+        $identity = $request->attributes->get('letter.identity');
+        $organizationId = $identity['organization']['id'];
+        $core = DB::connection('core');
+        $subOrganizations = $core->table('sub_organizations')
+            ->where('organization_id', $organizationId)
+            ->orderBy('name')
+            ->get(['id', 'name', 'status']);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'role' => ['nullable', 'in:admin,hr,manager,supervisor,employee'],
             'status' => ['nullable', 'in:active,inactive'],
+            'placement' => [
+                'nullable',
+                'string',
+                Rule::in(array_merge(['organization'], $subOrganizations->pluck('id')->all())),
+            ],
         ]);
-        $identity = $request->attributes->get('letter.identity');
-        $core = DB::connection('core');
         $memberQuery = $core->table('memberships')
             ->join('users', 'users.id', '=', 'memberships.user_id')
-            ->where('memberships.organization_id', $identity['organization']['id'])
+            ->leftJoin('sub_organizations', function ($join): void {
+                $join->on('sub_organizations.id', '=', 'memberships.sub_organization_id')
+                    ->on('sub_organizations.organization_id', '=', 'memberships.organization_id');
+            })
+            ->where('memberships.organization_id', $organizationId)
             ->select([
                 'memberships.id',
                 'memberships.role',
                 'memberships.status as membership_status',
+                'sub_organizations.name as sub_organization_name',
                 'users.name',
                 'users.email',
                 'users.status as user_status',
@@ -80,12 +100,22 @@ class WorkspaceController extends Controller
             $memberQuery->where('memberships.status', $filters['status']);
         }
 
+        if (($filters['placement'] ?? null) === 'organization') {
+            $memberQuery->whereNull('memberships.sub_organization_id');
+        } elseif (! empty($filters['placement'])) {
+            $memberQuery->where('memberships.sub_organization_id', $filters['placement']);
+        }
+
         $members = $memberQuery->orderBy('users.name')->paginate(15)->withQueryString();
         $canManageMembers = $identity['user']['is_super_admin']
             || \in_array($identity['membership']['role'] ?? null, ['admin', 'hr'], true);
         $editingMember = null;
-        if ($request->query('drawer') === 'edit') {
+        $requestedDrawer = $request->query('drawer');
+        if (\in_array($requestedDrawer, ['add', 'edit'], true)) {
             abort_unless($canManageMembers, 403);
+        }
+        $addingMember = $requestedDrawer === 'add';
+        if ($requestedDrawer === 'edit') {
             $editingMember = $core->table('memberships')
                 ->join('users', 'users.id', '=', 'memberships.user_id')
                 ->where('memberships.organization_id', $identity['organization']['id'])
@@ -121,16 +151,11 @@ class WorkspaceController extends Controller
                 403,
             );
         }
-        $drawerOpen = $request->query('drawer') === 'edit';
+        $drawerOpen = \in_array($requestedDrawer, ['add', 'edit'], true);
         $roleOptions = ! $identity['user']['is_super_admin']
             && ($identity['membership']['role'] ?? null) === 'hr'
             ? ['hr' => 'HR', 'manager' => 'Manager', 'supervisor' => 'Supervisor', 'employee' => 'Employee']
             : ['admin' => 'Administrator', 'hr' => 'HR', 'manager' => 'Manager', 'supervisor' => 'Supervisor', 'employee' => 'Employee'];
-        $organizationId = $identity['organization']['id'];
-        $subOrganizations = $core->table('sub_organizations')
-            ->where('organization_id', $organizationId)
-            ->orderBy('name')
-            ->get(['id', 'name', 'status']);
         $departments = $core->table('departments')
             ->where('organization_id', $organizationId)
             ->orderBy('name')
@@ -162,6 +187,7 @@ class WorkspaceController extends Controller
             'members',
             'filters',
             'canManageMembers',
+            'addingMember',
             'editingMember',
             'drawerOpen',
             'roleOptions',
@@ -174,12 +200,24 @@ class WorkspaceController extends Controller
 
     public function activity(Request $request): View
     {
-        $filters = $request->validate([
-            'search' => ['nullable', 'string', 'max:100'],
-        ]);
         $identity = $request->attributes->get('letter.identity');
         $organizationId = $identity['organization']['id'];
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization($organizationId);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'scope' => [
+                'nullable',
+                'string',
+                Rule::in(app(SubOrganizationCatalog::class)->selectionValues($subOrganizations)),
+            ],
+        ]);
         $activityQuery = AuditLog::query()->where('organization_id', $organizationId);
+
+        if (($filters['scope'] ?? null) === 'organization') {
+            $activityQuery->whereNull('sub_organization_id');
+        } elseif (! empty($filters['scope'])) {
+            $activityQuery->where('sub_organization_id', $filters['scope']);
+        }
 
         if (! empty($filters['search'])) {
             $search = $filters['search'];
@@ -192,9 +230,18 @@ class WorkspaceController extends Controller
         }
 
         $activity = $activityQuery->orderByDesc('created_at')->paginate(15)->withQueryString();
+        $subOrganizationsById = $subOrganizations->keyBy('id');
+        $activity->getCollection()->transform(function (AuditLog $event) use ($subOrganizationsById): AuditLog {
+            $subOrganization = $subOrganizationsById->get($event->getAttribute('sub_organization_id'));
+            $event->setAttribute('scope_name', $event->getAttribute('sub_organization_id') === null
+                ? __('Organization-wide')
+                : ($subOrganization->name ?? __('Unavailable')));
+
+            return $event;
+        });
         $this->enrichActivity($activity, $organizationId);
 
-        return view('letter.administration.activity', compact('identity', 'activity', 'filters'));
+        return view('letter.administration.activity', compact('identity', 'activity', 'filters', 'subOrganizations'));
     }
 
     private function enrichActivity(LengthAwarePaginator $activity, string $organizationId): void
@@ -267,7 +314,10 @@ class WorkspaceController extends Controller
         $templateInfo = $templateIds->isEmpty()
             ? collect()
             : $letter->table('letter_templates')
-                ->leftJoin('letter_types', 'letter_types.id', '=', 'letter_templates.letter_type_id')
+                ->leftJoin('letter_types', function ($join): void {
+                    $join->on('letter_types.id', '=', 'letter_templates.letter_type_id')
+                        ->on('letter_types.organization_id', '=', 'letter_templates.organization_id');
+                })
                 ->where('letter_templates.organization_id', $organizationId)
                 ->whereIn('letter_templates.id', $templateIds)
                 ->get([
@@ -394,33 +444,25 @@ class WorkspaceController extends Controller
             ->select('role', DB::raw('COUNT(*) as member_count'))
             ->groupBy('role')
             ->pluck('member_count', 'role');
-        $superAdminCount = $core->table('memberships')
-            ->join('users', 'users.id', '=', 'memberships.user_id')
-            ->where('memberships.organization_id', $organizationId)
-            ->where('memberships.status', 'active')
-            ->where('users.is_super_admin', true)
-            ->count();
         $permissionMap = app(LetterPermissions::class);
         $roles = [
-            ['key' => 'super_admin', 'label' => 'Super administrator', 'role' => null, 'is_super_admin' => true],
-            ['key' => 'admin', 'label' => 'Administrator', 'role' => 'admin', 'is_super_admin' => false],
-            ['key' => 'hr', 'label' => 'HR', 'role' => 'hr', 'is_super_admin' => false],
-            ['key' => 'manager', 'label' => 'Manager', 'role' => 'manager', 'is_super_admin' => false],
-            ['key' => 'supervisor', 'label' => 'Supervisor', 'role' => 'supervisor', 'is_super_admin' => false],
-            ['key' => 'employee', 'label' => 'Employee', 'role' => 'employee', 'is_super_admin' => false],
+            ['key' => 'admin', 'label' => 'Administrator', 'role' => 'admin'],
+            ['key' => 'hr', 'label' => 'HR', 'role' => 'hr'],
+            ['key' => 'manager', 'label' => 'Manager', 'role' => 'manager'],
+            ['key' => 'supervisor', 'label' => 'Supervisor', 'role' => 'supervisor'],
+            ['key' => 'employee', 'label' => 'Employee', 'role' => 'employee'],
         ];
-        $roleRows = array_map(function (array $role) use ($permissionMap, $roleCounts, $superAdminCount): array {
-            $permissions = $permissionMap->forMembership($role['role'], $role['is_super_admin']);
+        $roleRows = array_map(function (array $role) use ($permissionMap, $roleCounts): array {
+            $permissions = $permissionMap->forMembership($role['role'], false);
 
             return [
                 ...$role,
-                'member_count' => $role['is_super_admin'] ? $superAdminCount : ($roleCounts[$role['key']] ?? 0),
+                'member_count' => $roleCounts[$role['key']] ?? 0,
                 'can_view_templates' => \in_array('letter.templates.view', $permissions, true),
                 'can_manage_templates' => \in_array('letter.templates.manage', $permissions, true),
                 'can_manage_members' => \in_array('letter.members.view', $permissions, true),
                 'can_manage_departments' => \in_array('letter.departments.manage', $permissions, true),
                 'can_view_activity' => \in_array('letter.activity.view', $permissions, true),
-                'can_manage_organization' => \in_array('letter.organization.settings.manage', $permissions, true),
                 'can_view_generated_letters' => \in_array('letter.generated-letters.view', $permissions, true),
             ];
         }, $roles);

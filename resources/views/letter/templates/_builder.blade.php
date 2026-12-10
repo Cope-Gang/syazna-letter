@@ -20,13 +20,26 @@
                 @error('title') <p class="field-error" role="alert">{{ $message }}</p> @enderror
             </div>
             <div class="form-field">
+                <label for="template-scope">{{ __('Template scope') }}</label>
+                <select class="form-input" id="template-scope" name="scope" required>
+                    <option value="all" @selected(old('scope', $template->scope ?? 'all') === 'all')>{{ __('All of :organization', ['organization' => $identity['organization']['name']]) }}</option>
+                    <option value="organization" @selected(old('scope', $template->scope ?? 'all') === 'organization')>{{ __('Only :organization', ['organization' => $identity['organization']['name']]) }}</option>
+                    @foreach ($subOrganizations as $subOrganization)
+                        <option value="{{ $subOrganization->id }}" @selected(old('scope', $template->sub_organization_id ?? 'all') === $subOrganization->id)>
+                            {{ $subOrganization->name }}{{ $subOrganization->status === 'active' ? '' : ' ('.__('Inactive').')' }}
+                        </option>
+                    @endforeach
+                </select>
+                @error('scope') <p class="field-error" role="alert">{{ $message }}</p> @enderror
+            </div>
+            <div class="form-field">
                 <label for="template-letter-type">{{ __('Letter type') }}</label>
                 <select class="form-input" id="template-letter-type" name="letter_type_id" required>
                     <option value="">{{ __('Choose a letter type') }}</option>
                     @foreach ($letterTypes->groupBy('category_name') as $categoryName => $categoryTypes)
                         <optgroup label="{{ __($categoryName) }}">
                             @foreach ($categoryTypes as $letterType)
-                                <option value="{{ $letterType->id }}" @selected(old('letter_type_id', $template->letter_type_id ?? '') === $letterType->id)>{{ $letterType->name }}</option>
+                                <option value="{{ $letterType->id }}" @selected(old('letter_type_id', $template->letter_type_id ?? '') === $letterType->id)>{{ $letterType->name }}{{ $letterType->is_active && $letterType->category_is_active ? '' : ' ('.__('Inactive').')' }}</option>
                             @endforeach
                         </optgroup>
                     @endforeach
@@ -90,6 +103,28 @@
                     </div>
                     <button class="secondary-button" type="button" data-add-template-field>{{ __('Add field') }}</button>
                 </div>
+                <div class="template-member-field-add">
+                    <label class="sr-only" for="template-member-data-field">{{ __('Choose a member data field') }}</label>
+                    <select class="form-input" id="template-member-data-field" data-member-data-field-select>
+                        <option value="">{{ __('Choose a member data field') }}</option>
+                        @foreach ([
+                            'employee_no' => 'Employee number',
+                            'job_title' => 'Job title',
+                            'department' => 'Department',
+                            'probation_end_date' => 'Probation end date',
+                            'join_date' => 'Join date',
+                            'gender' => 'Gender',
+                            'marital_status' => 'Marital status',
+                            'home_address' => 'Home address',
+                            'last_working_date' => 'Last working date',
+                            'phone_number' => 'Phone number',
+                            'identification_number' => 'Identification number',
+                        ] as $key => $label)
+                            <option value="{{ $key }}">{{ __($label) }}</option>
+                        @endforeach
+                    </select>
+                    <button class="secondary-button" type="button" data-add-member-data-field>{{ __('Add member field') }}</button>
+                </div>
                 <div class="template-field-list-heading" aria-hidden="true">
                     <span class="template-field-label-heading">{{ __('Field label') }}</span>
                     <span class="template-field-key-heading">{{ __('Placeholder key') }}</span>
@@ -98,6 +133,7 @@
                 </div>
                 <div class="template-field-list" data-template-field-list></div>
                 <p class="form-hint">{{ __('Add only the details the requester needs to provide. Use unique lowercase keys.') }}</p>
+                <p class="form-hint">{{ __('Member data fields are filled from the selected recipient and required when used in the letter.') }}</p>
                 <p class="form-hint">{{ __('Recipient name is required and is used as the display name for generated letters.') }}</p>
                 <textarea id="template-builder-fields-json" name="fields_json" hidden>{{ $fieldsJson }}</textarea>
             </section>

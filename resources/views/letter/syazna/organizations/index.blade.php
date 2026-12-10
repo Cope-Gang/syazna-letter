@@ -12,10 +12,6 @@
     <button class="action-button" type="button" data-slide-over-open="organization-setup">{{ __('Add organization') }}</button>
 </section>
 
-@if (session('status'))
-    <p class="success-banner" role="status">{{ session('status') }}</p>
-@endif
-
 <section class="data-card">
     <div class="data-card-toolbar">
         <span>{{ number_format($organizations->count()) }} {{ trans_choice('{1} organization|[2,*] organizations', $organizations->count()) }}</span>
@@ -71,7 +67,7 @@
                     <div class="organization-management-states" aria-label="{{ __('Operating states') }}">
                         <strong>{{ __('Operating states') }}</strong>
                         @forelse ($organization->states as $state)
-                            <span class="state-chip">{{ $state->name }} <small>{{ $state->code }}</small></span>
+                            <span class="state-chip"><abbr title="{{ $state->name }}">{{ $state->code }}</abbr></span>
                         @empty
                             <span class="muted-copy">{{ __('No states assigned') }}</span>
                         @endforelse
@@ -100,7 +96,7 @@
                                     </p>
                                     <div class="organization-management-states">
                                         @forelse ($subsidiary->states as $state)
-                                            <span class="state-chip">{{ $state->name }} <small>{{ $state->code }}</small></span>
+                                            <span class="state-chip"><abbr title="{{ $state->name }}">{{ $state->code }}</abbr></span>
                                         @empty
                                             <span class="muted-copy">{{ __('No states assigned') }}</span>
                                         @endforelse

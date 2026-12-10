@@ -10,7 +10,11 @@
         <p>{{ __('Shared templates available to :organization.', ['organization' => $identity['organization']['name']]) }}</p>
     </div>
     @can('create', App\Models\LetterTemplate::class)
-        <a class="action-button" href="{{ route('templates.create') }}">{{ __('Create template') }}</a>
+        @if ($letterTypes->isNotEmpty())
+            <a class="action-button" href="{{ route('templates.create') }}">{{ __('Create template') }}</a>
+        @elseif (auth()->user()->can('letter.system.maintenance'))
+            <a class="action-button" href="{{ route('maintenance.index') }}">{{ __('Configure letter catalog') }}</a>
+        @endif
     @endcan
 </section>
 
@@ -44,17 +48,40 @@
             <option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ __($label) }}</option>
         @endforeach
     </select>
+    <label class="sr-only" for="template-scope">{{ __('Filter by scope') }}</label>
+    <select class="form-input" id="template-scope" name="scope">
+        <option value="">{{ __('All scopes') }}</option>
+        <option value="all" @selected(($filters['scope'] ?? '') === 'all')>{{ __('All of :organization', ['organization' => $identity['organization']['name']]) }}</option>
+        <option value="organization" @selected(($filters['scope'] ?? '') === 'organization')>{{ __('Only :organization', ['organization' => $identity['organization']['name']]) }}</option>
+        @foreach ($subOrganizations as $subOrganization)
+            <option value="{{ $subOrganization->id }}" @selected(($filters['scope'] ?? '') === $subOrganization->id)>
+                {{ $subOrganization->name }}{{ $subOrganization->status === 'active' ? '' : ' ('.__('Inactive').')' }}
+            </option>
+        @endforeach
+    </select>
     <a class="secondary-button filter-reset" href="{{ route('templates.index') }}">{{ __('Reset filters') }}</a>
 </form>
 
 @if ($templates->isEmpty())
     <section class="empty-state page-empty-state">
-        <span class="empty-icon" aria-hidden="true">T</span>
-        <h2>{{ __('No templates yet') }}</h2>
-        <p>{{ __('Your organization’s templates will appear here. Administrators can create the first draft.') }}</p>
-        @can('create', App\Models\LetterTemplate::class)
-            <a class="text-action" href="{{ route('templates.create') }}">{{ __('Create a template') }}</a>
-        @endcan
+        @if (count(array_filter($filters)) > 0)
+            <h2>{{ __('No templates match these filters') }}</h2>
+            <p>{{ __('Reset the filters to see all templates in this organization.') }}</p>
+            <a class="text-action" href="{{ route('templates.index') }}">{{ __('Reset filters') }}</a>
+        @elseif ($letterTypes->isEmpty())
+            <h2>{{ __('Letter catalog needs setup') }}</h2>
+            <p>{{ __('A Super Admin must add and activate a letter type before templates can be created.') }}</p>
+            @can('letter.system.maintenance')
+                <a class="text-action" href="{{ route('maintenance.index') }}">{{ __('Open Maintenance') }}</a>
+            @endcan
+        @else
+            <span class="empty-icon" aria-hidden="true">T</span>
+            <h2>{{ __('No templates yet') }}</h2>
+            <p>{{ __('Your organization’s templates will appear here. Administrators can create the first draft.') }}</p>
+            @can('create', App\Models\LetterTemplate::class)
+                <a class="text-action" href="{{ route('templates.create') }}">{{ __('Create a template') }}</a>
+            @endcan
+        @endif
     </section>
 @else
     <section class="data-card">
@@ -67,7 +94,7 @@
         <div class="table-scroll">
             <table class="workspace-table">
                 <thead>
-                    <tr><th>{{ __('Template') }}</th><th>{{ __('Category') }}</th><th>{{ __('Letter type') }}</th><th>{{ __('Tag') }}</th><th>{{ __('Status') }}</th><th>{{ __('Last updated') }}</th><th>{{ __('Actions') }}</th></tr>
+                    <tr><th>{{ __('Template') }}</th><th>{{ __('Scope') }}</th><th>{{ __('Category') }}</th><th>{{ __('Letter type') }}</th><th>{{ __('Tag') }}</th><th>{{ __('Status') }}</th><th>{{ __('Last updated') }}</th><th>{{ __('Actions') }}</th></tr>
                 </thead>
                 <tbody>
                     @foreach ($templates as $template)
@@ -78,6 +105,7 @@
                                     <small>{{ $template->description }}</small>
                                 @endif
                             </td>
+                            <td>{{ $template->scope_name }}</td>
                             <td>{{ $template->letter_category_name ? __($template->letter_category_name) : __('Uncategorized') }}</td>
                             <td>{{ $template->letter_type_name ?: __('Uncategorized') }}</td>
                             <td>{{ $template->tag ?: '—' }}</td>

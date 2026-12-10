@@ -27,6 +27,27 @@
     </div>
 </section>
 
+@if ($templateCount === 0)
+    <section class="empty-state page-empty-state dashboard-setup-state">
+        <span class="empty-icon" aria-hidden="true">T</span>
+        <h2>{{ __('Set up your letter workspace') }}</h2>
+        @if ($activeLetterTypeCount === 0)
+            <p>{{ __('There are no active letter types yet. Configure this organization\'s catalog before creating the first template.') }}</p>
+            @can('letter.system.maintenance')
+                <a class="action-button" href="{{ route('maintenance.index') }}">{{ __('Configure letter catalog') }}</a>
+            @else
+                <p>{{ __('Ask a Super Admin to configure this organization\'s letter catalog.') }}</p>
+            @endcan
+        @else
+            <p>{{ __('The letter catalog is ready. Create and publish a template to get started.') }}</p>
+            @can('create', App\Models\LetterTemplate::class)
+                <a class="action-button" href="{{ route('templates.create') }}">{{ __('Create the first template') }}</a>
+            @else
+                <p>{{ __('Ask an administrator or HR member to create the first template.') }}</p>
+            @endcan
+        @endif
+    </section>
+@else
 <section class="metrics-grid" aria-label="{{ __('Workspace at a glance') }}">
     <a class="metric-card" href="{{ route('templates.index') }}">
         <span class="metric-label">{{ __('All templates') }}</span>
@@ -56,6 +77,7 @@
         <span class="metric-meta">{{ __('Shared Syazna accounts') }}</span>
     </div>
 </section>
+@endif
 
 <section class="overview-section" aria-labelledby="workspace-title">
     <div class="section-heading">

@@ -16,6 +16,16 @@
         <label class="sr-only" for="activity-search">{{ __('Search activity actions') }}</label>
         <input class="form-input" id="activity-search" name="search" value="{{ $filters['search'] ?? '' }}" placeholder="{{ __('Search recorded actions') }}">
     </div>
+    <label class="sr-only" for="activity-scope">{{ __('Filter by scope') }}</label>
+    <select class="form-input" id="activity-scope" name="scope">
+        <option value="">{{ __('All scopes') }}</option>
+        <option value="organization" @selected(($filters['scope'] ?? '') === 'organization')>{{ __('Organization-wide') }}</option>
+        @foreach ($subOrganizations as $subOrganization)
+            <option value="{{ $subOrganization->id }}" @selected(($filters['scope'] ?? '') === $subOrganization->id)>
+                {{ $subOrganization->name }}{{ $subOrganization->status === 'active' ? '' : ' ('.__('Inactive').')' }}
+            </option>
+        @endforeach
+    </select>
     <a class="secondary-button filter-reset" href="{{ route('admin.activity') }}">{{ __('Reset filters') }}</a>
 </form>
 
@@ -36,6 +46,7 @@
                         <th>{{ __('Action') }}</th>
                         <th>{{ __('Performed by') }}</th>
                         <th>{{ __('Record') }}</th>
+                        <th>{{ __('Scope') }}</th>
                         <th>{{ __('Date and time') }}</th>
                     </tr>
                 </thead>
@@ -45,12 +56,6 @@
                             <td class="activity-action-cell">
                                 <strong>{{ __((string) str($event->action)->replace('.', ' ')->replace('_', ' ')->title()) }}</strong>
                                 <small>{{ __('Audit ID') }}: <code>{{ $event->id }}</code></small>
-                                @if ($event->details !== [])
-                                    <details class="activity-details">
-                                        <summary>{{ __('Details') }}</summary>
-                                        <pre>{{ json_encode($event->details, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) }}</pre>
-                                    </details>
-                                @endif
                             </td>
                             <td class="activity-actor-cell">
                                 <strong>{{ $event->actor_name ?? __('System / unavailable') }}</strong>
@@ -77,11 +82,9 @@
                                     <small>{{ __('Output format') }}: {{ strtoupper($event->generated_output_format) }}</small>
                                 @endif
                             </td>
+                            <td>{{ $event->scope_name }}</td>
                             <td class="activity-time-cell">
                                 <time datetime="{{ $event->created_at?->toIso8601String() }}">{{ $event->created_at?->locale(app()->getLocale())->translatedFormat('d M Y, H:i') }}</time>
-                                @if ($event->ip_address)
-                                    <small>{{ __('IP address') }}: <code>{{ $event->ip_address }}</code></small>
-                                @endif
                             </td>
                         </tr>
                     @endforeach

@@ -7,11 +7,14 @@ use App\Models\LetterTemplate;
 use App\Support\LetterDocumentRenderer;
 use App\Support\LetterTemplateContent;
 use App\Support\LetterTypeCatalog;
+use App\Support\SubOrganizationCatalog;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use RuntimeException;
@@ -21,16 +24,39 @@ class LetterRequestController extends Controller
 {
     public function index(Request $request): View
     {
+        $identity = $request->attributes->get('letter.identity');
+        $organizationId = $identity['organization']['id'];
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization($organizationId);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'category' => ['nullable', 'string', 'max:40', 'exists:letter.letter_type_categories,id'],
-            'letter_type_id' => ['nullable', 'string', 'max:60', 'exists:letter.letter_types,id'],
+            'category' => [
+                'nullable',
+                'string',
+                'max:40',
+                Rule::exists('letter.letter_type_categories', 'id')->where('organization_id', $organizationId),
+            ],
+            'letter_type_id' => [
+                'nullable',
+                'string',
+                'max:60',
+                Rule::exists('letter.letter_types', 'id')->where('organization_id', $organizationId),
+            ],
+            'scope' => [
+                'nullable',
+                'string',
+                Rule::in(app(SubOrganizationCatalog::class)->templateScopeValues($subOrganizations)),
+            ],
         ]);
-        $identity = $request->attributes->get('letter.identity');
         $templateQuery = LetterTemplate::query()
-            ->leftJoin('letter_types', 'letter_types.id', '=', 'letter_templates.letter_type_id')
-            ->leftJoin('letter_type_categories', 'letter_type_categories.id', '=', 'letter_types.category_id')
-            ->where('letter_templates.organization_id', $identity['organization']['id'])
+            ->leftJoin('letter_types', function ($join): void {
+                $join->on('letter_types.id', '=', 'letter_templates.letter_type_id')
+                    ->on('letter_types.organization_id', '=', 'letter_templates.organization_id');
+            })
+            ->leftJoin('letter_type_categories', function ($join): void {
+                $join->on('letter_type_categories.id', '=', 'letter_types.category_id')
+                    ->on('letter_type_categories.organization_id', '=', 'letter_types.organization_id');
+            })
+            ->where('letter_templates.organization_id', $organizationId)
             ->where('status', 'published')
             ->whereExists(function ($query): void {
                 $query->selectRaw('1')
@@ -43,6 +69,8 @@ class LetterRequestController extends Controller
                 'letter_templates.id',
                 'letter_templates.title',
                 'letter_templates.description',
+                'letter_templates.scope',
+                'letter_templates.sub_organization_id',
                 'letter_types.name as letter_type_name',
                 'letter_type_categories.id as letter_category_id',
                 'letter_type_categories.name as letter_category_name',
@@ -65,18 +93,70 @@ class LetterRequestController extends Controller
             $templateQuery->where('letter_templates.letter_type_id', $filters['letter_type_id']);
         }
 
-        $templates = $templateQuery->orderBy('letter_templates.title')->get();
-        $catalog = app(LetterTypeCatalog::class);
-        $categories = $catalog->categories();
-        $letterTypes = $catalog->types();
+        if (($filters['scope'] ?? null) === 'all' || ($filters['scope'] ?? null) === 'organization') {
+            $templateQuery->where('letter_templates.scope', $filters['scope']);
+        } elseif (! empty($filters['scope'])) {
+            $templateQuery->where('letter_templates.scope', 'sub_organization')
+                ->where('letter_templates.sub_organization_id', $filters['scope']);
+        }
 
-        return view('letter.requests.index', compact('identity', 'templates', 'filters', 'categories', 'letterTypes'));
+        $templates = $templateQuery->orderBy('letter_templates.title')->get();
+        $subOrganizationsById = $subOrganizations->keyBy('id');
+        $organizationName = $identity['organization']['name'];
+        $templates->transform(function (object $template) use ($subOrganizationsById, $organizationName): object {
+            $subOrganization = $subOrganizationsById->get($template->sub_organization_id);
+            $template->scope_name = match ($template->scope) {
+                'all' => __('All of :organization', ['organization' => $organizationName]),
+                'organization' => __('Only :organization', ['organization' => $organizationName]),
+                default => $subOrganization->name ?? __('Unavailable'),
+            };
+
+            return $template;
+        });
+        $catalog = app(LetterTypeCatalog::class);
+        $categories = $catalog->categories($organizationId);
+        $letterTypes = $catalog->types($organizationId);
+
+        return view('letter.requests.index', compact(
+            'identity',
+            'templates',
+            'filters',
+            'categories',
+            'letterTypes',
+            'subOrganizations',
+        ));
     }
 
     public function create(Request $request, string $template): View
     {
         [$identity, $letterTemplate, $version] = $this->publishedVersion($request, $template);
-        $fields = app(LetterTemplateContent::class)->fieldsFromJson($version->fields);
+        $content = app(LetterTemplateContent::class);
+        $templateFields = $content->fieldsFromJson($version->fields);
+        $fields = $content->fieldsForRequest(
+            $templateFields,
+            (string) ($version->header_html ?? '').$version->body_html.(string) ($version->footer_html ?? ''),
+        );
+        $memberDataFieldTypes = $content->memberDataFieldTypes();
+        $memberDataFields = array_intersect_key(
+            $memberDataFieldTypes,
+            array_fill_keys(array_column($fields, 'key'), true),
+        );
+        $templateScope = $letterTemplate->getAttribute('scope');
+        $templateSubOrganizationId = $letterTemplate->getAttribute('sub_organization_id');
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization(
+            $identity['organization']['id'],
+            activeOnly: true,
+            includeId: $templateScope === 'sub_organization' ? $templateSubOrganizationId : null,
+        );
+        $defaultSubOrganizationId = match ($templateScope) {
+            'organization' => 'organization',
+            'sub_organization' => $templateSubOrganizationId,
+            default => $identity['membership']['sub_organization_id'] ?? 'organization',
+        };
+        if ($defaultSubOrganizationId !== 'organization'
+            && ! $subOrganizations->contains('id', $defaultSubOrganizationId)) {
+            $defaultSubOrganizationId = 'organization';
+        }
         $recipients = DB::connection('core')->table('memberships')
             ->join('users', 'users.id', '=', 'memberships.user_id')
             ->where('memberships.organization_id', $identity['organization']['id'])
@@ -89,26 +169,94 @@ class LetterRequestController extends Controller
                 'users.email',
             ]);
 
-        return view('letter.requests.create', compact('identity', 'letterTemplate', 'version', 'fields', 'recipients'));
+        return view('letter.requests.create', compact(
+            'identity',
+            'letterTemplate',
+            'version',
+            'fields',
+            'memberDataFields',
+            'recipients',
+            'subOrganizations',
+            'defaultSubOrganizationId',
+        ));
+    }
+
+    public function recipientData(Request $request, string $template): JsonResponse
+    {
+        $validated = $request->validate([
+            'template_version_id' => ['required', 'string', 'regex:/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/iD'],
+            'recipient_membership_id' => ['required', 'string', 'regex:/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/iD'],
+        ]);
+        [$identity, , $version] = $this->publishedVersion(
+            $request,
+            $template,
+            $validated['template_version_id'],
+        );
+        $content = app(LetterTemplateContent::class);
+        $fields = $content->fieldsForRequest(
+            $content->fieldsFromJson($version->fields),
+            (string) ($version->header_html ?? '').$version->body_html.(string) ($version->footer_html ?? ''),
+        );
+        $memberDataFieldTypes = $content->memberDataFieldTypes();
+        $memberDataKeys = array_values(array_filter(
+            array_column($fields, 'key'),
+            static fn (string $key): bool => isset($memberDataFieldTypes[$key]),
+        ));
+        if ($memberDataKeys === []) {
+            return response()->json(['values' => []]);
+        }
+
+        $recipient = $this->activeRecipient(
+            $identity['organization']['id'],
+            $validated['recipient_membership_id'],
+        );
+        if ($recipient === null) {
+            throw ValidationException::withMessages([
+                'recipient_membership_id' => __('Choose an active recipient from this organization.'),
+            ]);
+        }
+
+        return response()->json([
+            'values' => $this->recipientMemberDataValues($recipient, $memberDataKeys),
+        ]);
     }
 
     public function store(Request $request, string $template): RedirectResponse
     {
+        $identity = $request->attributes->get('letter.identity');
         $validated = $request->validate([
             'template_version_id' => ['required', 'string', 'regex:/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/iD'],
-            'field_values' => ['nullable', 'array'],
         ]);
         [$identity, $letterTemplate, $version] = $this->publishedVersion(
             $request,
             $template,
             $validated['template_version_id'],
         );
+        $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization(
+            $identity['organization']['id'],
+            activeOnly: true,
+            includeId: $letterTemplate->getAttribute('scope') === 'sub_organization'
+                ? $letterTemplate->getAttribute('sub_organization_id')
+                : null,
+        );
+        $allowedScopes = match ($letterTemplate->getAttribute('scope')) {
+            'organization' => ['organization'],
+            'sub_organization' => [$letterTemplate->getAttribute('sub_organization_id')],
+            default => app(SubOrganizationCatalog::class)->selectionValues($subOrganizations),
+        };
+        $validated += $request->validate([
+            'sub_organization_id' => ['required', 'string', Rule::in($allowedScopes)],
+            'field_values' => ['nullable', 'array'],
+        ]);
 
         $membershipId = $identity['membership']['id'] ?? null;
         $superAdminWithoutMembership = ($identity['user']['is_super_admin'] ?? false) === true
             && $membershipId === null;
         abort_unless(\is_string($membershipId) || $superAdminWithoutMembership, 403);
         $organizationId = $identity['organization']['id'];
+        $subOrganizationId = $validated['sub_organization_id'] === 'organization'
+            ? null
+            : $validated['sub_organization_id'];
         $core = DB::connection('core');
         if (\is_string($membershipId)) {
             $requester = $core->table('memberships')
@@ -125,7 +273,11 @@ class LetterRequestController extends Controller
         }
 
         $content = app(LetterTemplateContent::class);
-        $fields = $content->fieldsFromJson($version->fields);
+        $templateFields = $content->fieldsFromJson($version->fields);
+        $fields = $content->fieldsForRequest(
+            $templateFields,
+            (string) ($version->header_html ?? '').$version->body_html.(string) ($version->footer_html ?? ''),
+        );
         $fieldValuesInput = $request->input('field_values', []) ?? [];
         if (! \is_array($fieldValuesInput)) {
             throw ValidationException::withMessages([
@@ -140,16 +292,7 @@ class LetterRequestController extends Controller
             ]);
         }
 
-        $recipient = $core->table('memberships')
-            ->join('users', 'users.id', '=', 'memberships.user_id')
-            ->where('memberships.id', $recipientMembershipId)
-            ->where('memberships.organization_id', $organizationId)
-            ->where('memberships.status', 'active')
-            ->where('users.status', 'active')
-            ->first([
-                'memberships.id as membership_id',
-                'users.name',
-            ]);
+        $recipient = $this->activeRecipient($organizationId, $recipientMembershipId);
         if ($recipient === null) {
             throw ValidationException::withMessages([
                 'field_values.recipient_name' => __('Choose an active recipient from this organization.'),
@@ -157,11 +300,14 @@ class LetterRequestController extends Controller
         }
         $recipientMembershipId = (string) $recipient->membership_id;
         $fieldValuesInput['recipient_name'] = $recipient->name;
+        foreach ($this->recipientMemberDataValues($recipient, array_column($fields, 'key')) as $key => $value) {
+            $fieldValuesInput[$key] = $value;
+        }
         $fieldValues = $content->validatedValues($fields, $fieldValuesInput);
         $headerHtml = $content->sanitizeHtml((string) ($version->header_html ?? ''), 'header_html');
         $bodyHtml = $content->sanitizeHtml($version->body_html, 'body_html');
         $footerHtml = $content->sanitizeHtml((string) ($version->footer_html ?? ''), 'footer_html');
-        $content->assertPublishable($headerHtml.$bodyHtml.$footerHtml, $fields);
+        $content->assertPublishable($headerHtml.$bodyHtml.$footerHtml, $templateFields);
         $renderedHeaderHtml = $content->render($headerHtml, $fieldValues);
         $renderedBodyHtml = $content->render($bodyHtml, $fieldValues);
         $renderedFooterHtml = $content->render($footerHtml, $fieldValues);
@@ -192,6 +338,7 @@ class LetterRequestController extends Controller
                 $recipientMembershipId,
                 $fieldValues,
                 $generatedLetterId,
+                $subOrganizationId,
                 $now,
                 $recipientName,
                 $documentPath,
@@ -201,6 +348,7 @@ class LetterRequestController extends Controller
                 $letter->table('generated_letters')->insert([
                     'id' => $generatedLetterId,
                     'organization_id' => $identity['organization']['id'],
+                    'sub_organization_id' => $subOrganizationId,
                     'request_id' => null,
                     'template_id' => $letterTemplate->getKey(),
                     'template_version_id' => $version->id,
@@ -218,6 +366,7 @@ class LetterRequestController extends Controller
 
                 AuditLog::query()->create([
                     'organization_id' => $identity['organization']['id'],
+                    'sub_organization_id' => $subOrganizationId,
                     'actor_user_id' => $identity['user']['id'],
                     'action' => 'generated_letter.created',
                     'subject_type' => 'generated_letter',
@@ -275,5 +424,73 @@ class LetterRequestController extends Controller
         abort_if($version === null, 404);
 
         return [$identity, $letterTemplate, $version];
+    }
+
+    private function activeRecipient(string $organizationId, string $membershipId): ?object
+    {
+        return DB::connection('core')->table('memberships')
+            ->join('users', 'users.id', '=', 'memberships.user_id')
+            ->leftJoin('departments', function ($join): void {
+                $join->on('departments.id', '=', 'memberships.department_id')
+                    ->on('departments.organization_id', '=', 'memberships.organization_id');
+            })
+            ->leftJoin('job_titles', function ($join): void {
+                $join->on('job_titles.id', '=', 'memberships.job_title_id')
+                    ->on('job_titles.organization_id', '=', 'memberships.organization_id');
+            })
+            ->where('memberships.id', $membershipId)
+            ->where('memberships.organization_id', $organizationId)
+            ->where('memberships.status', 'active')
+            ->where('users.status', 'active')
+            ->first([
+                'memberships.id as membership_id',
+                'users.name',
+                'memberships.employee_no',
+                DB::raw('COALESCE(job_titles.name, memberships.job_title) as job_title'),
+                'departments.name as department',
+                'memberships.probation_end_date',
+                'memberships.join_date',
+                'memberships.gender',
+                'memberships.marital_status',
+                'memberships.home_address',
+                'memberships.last_working_date',
+                'memberships.phone_number',
+                'memberships.identification_number',
+            ]);
+    }
+
+    /**
+     * @param  list<string>  $fieldKeys
+     * @return array<string, string>
+     */
+    private function recipientMemberDataValues(object $recipient, array $fieldKeys): array
+    {
+        $fieldTypes = app(LetterTemplateContent::class)->memberDataFieldTypes();
+        $values = [];
+
+        foreach ($fieldKeys as $key) {
+            if (! isset($fieldTypes[$key])) {
+                continue;
+            }
+
+            $value = (string) ($recipient->{$key} ?? '');
+            $values[$key] = match ($key) {
+                'gender' => match ($value) {
+                    'male' => __('Male'),
+                    'female' => __('Female'),
+                    default => $value,
+                },
+                'marital_status' => match ($value) {
+                    'single' => __('Single'),
+                    'married' => __('Married'),
+                    'divorced' => __('Divorced'),
+                    'widowed' => __('Widowed'),
+                    default => $value,
+                },
+                default => $value,
+            };
+        }
+
+        return $values;
     }
 }

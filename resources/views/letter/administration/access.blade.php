@@ -28,7 +28,6 @@
                     <th>{{ __('Departments') }}</th>
                     <th>{{ __('Generated letters') }}</th>
                     <th>{{ __('Activity log') }}</th>
-                    <th>{{ __('Organizations') }}</th>
                 </tr>
             </thead>
             <tbody>
@@ -48,13 +47,15 @@
                         <td>{{ __($role['can_manage_departments'] ? 'Yes' : 'No') }}</td>
                         <td>{{ __($role['can_view_generated_letters'] ? 'Yes' : 'No') }}</td>
                         <td>{{ __($role['can_view_activity'] ? 'Yes' : 'No') }}</td>
-                        <td>{{ __($role['can_manage_organization'] ? 'Manage' : 'No') }}</td>
                     </tr>
                 @endforeach
             </tbody>
         </table>
     </div>
-    <p class="data-card-note">{{ __('Member counts reflect active memberships in this organization. Shared roles provide the defaults; overrides below apply only to Syazna Letter.') }}</p>
+    <p class="data-card-note">
+        {{ __('Member counts reflect active memberships in this organization. Shared roles provide the defaults; overrides below apply only to Syazna Letter.') }}
+        {{ __('Global super-administrators always retain all Letter permissions. Individual overrides cannot turn them off.') }}
+    </p>
 </section>
 
 <section class="overview-section" aria-labelledby="member-permissions-title">
@@ -136,7 +137,7 @@
     </div>
     <div class="role-help-copy">
         <p>{{ __('To change a member’s organization role, open') }} <a class="text-action" href="{{ route('admin.members') }}">{{ __('Organization members') }}</a> {{ __('and edit the member profile.') }}</p>
-        <p>{{ __('Global super-administrator access and permission-management access cannot be overridden here.') }}</p>
+        <p>{{ __('Global super-administrators always retain all Letter permissions. Individual overrides cannot turn them off.') }}</p>
     </div>
 </x-slide-over>
 @endsection

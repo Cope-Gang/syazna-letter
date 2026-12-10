@@ -22,6 +22,20 @@ final class LetterTemplateContent
 
     private const MAX_IMAGES_PER_SECTION = 2;
 
+    private const MEMBER_DATA_FIELD_TYPES = [
+        'employee_no' => 'text',
+        'job_title' => 'text',
+        'department' => 'text',
+        'probation_end_date' => 'date',
+        'join_date' => 'date',
+        'gender' => 'text',
+        'marital_status' => 'text',
+        'home_address' => 'textarea',
+        'last_working_date' => 'date',
+        'phone_number' => 'tel',
+        'identification_number' => 'text',
+    ];
+
     private const ALLOWED_FONT_FAMILIES = [
         'times new roman', 'arial', 'calibri', 'georgia', 'courier new', 'verdana',
     ];
@@ -70,7 +84,7 @@ final class LetterTemplateContent
                 || ! \is_string($field['label'] ?? null)
                 || trim($field['label']) === ''
                 || mb_strlen($field['label']) > 100
-                || ! \in_array($field['type'] ?? null, ['text', 'textarea', 'date', 'number'], true)
+                || ! \in_array($field['type'] ?? null, ['text', 'textarea', 'date', 'number', 'tel'], true)
                 || ! \is_bool($field['required'] ?? null)
                 || array_diff(array_keys($field), ['key', 'label', 'type', 'required']) !== []) {
                 throw ValidationException::withMessages([
@@ -88,8 +102,8 @@ final class LetterTemplateContent
             $normalized[] = [
                 'key' => $field['key'],
                 'label' => trim($field['label']),
-                'type' => $field['type'],
-                'required' => $field['required'],
+                'type' => self::MEMBER_DATA_FIELD_TYPES[$field['key']] ?? $field['type'],
+                'required' => isset(self::MEMBER_DATA_FIELD_TYPES[$field['key']]) || $field['required'],
             ];
         }
 
@@ -109,6 +123,31 @@ final class LetterTemplateContent
         }
 
         return $normalized;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function memberDataFieldTypes(): array
+    {
+        return self::MEMBER_DATA_FIELD_TYPES;
+    }
+
+    /**
+     * @param  list<array{key: string, label: string, type: string, required: bool}>  $fields
+     * @return list<array{key: string, label: string, type: string, required: bool}>
+     */
+    public function fieldsForRequest(array $fields, string $html): array
+    {
+        preg_match_all('/\{\{\s*([a-z][a-z0-9_]{0,49})\s*\}\}/', $html, $matches);
+        $usedKeys = array_fill_keys($matches[1], true);
+
+        return array_values(array_filter(
+            $fields,
+            static fn (array $field): bool => $field['key'] === 'recipient_name'
+                || ! isset(self::MEMBER_DATA_FIELD_TYPES[$field['key']])
+                || isset($usedKeys[$field['key']]),
+        ));
     }
 
     public function sanitizeHtml(string $html, string $attribute = 'body_html'): string

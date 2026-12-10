@@ -6,6 +6,8 @@ use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Models\User;
 use App\Support\LetterTemplateContent;
+use App\Support\LetterTypeCatalog;
+use App\Support\SystemMaintenanceMode;
 use App\Support\TemplateContentUploadStore;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -101,6 +103,7 @@ class ExampleTest extends TestCase
             ->assertSee('aria-label="Hide sidebar"', false)
             ->assertSee('mobile-bottom-nav', false)
             ->assertSee('href="'.route('templates.index').'"', false)
+            ->assertSee('href="'.route('letter-requests.index').'" aria-label="Create a letter"', false)
             ->assertSee('href="'.route('account').'"', false)
             ->assertSee('MAIN')
             ->assertSee('SYAZNA')
@@ -186,6 +189,7 @@ class ExampleTest extends TestCase
         $this->from(route('letter-requests.create', $templateId))
             ->post(route('letter-requests.store', $templateId), [
                 'template_version_id' => $versionId,
+                'sub_organization_id' => 'organization',
                 'field_values' => ['recipient_name' => ''],
             ])
             ->assertRedirect(route('letter-requests.create', $templateId))
@@ -194,6 +198,7 @@ class ExampleTest extends TestCase
 
         $response = $this->post(route('letter-requests.store', $templateId), [
             'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
             'field_values' => ['recipient_name' => $recipientMembershipId],
         ]);
         $generatedLetter = DB::connection('letter')->table('generated_letters')->first();
@@ -240,6 +245,154 @@ class ExampleTest extends TestCase
             ->withSession(['letter.organization_id' => $organizationId])
             ->get(route('generated-letters.download', $generatedLetter->id))
             ->assertNotFound();
+    }
+
+    public function test_template_member_data_fields_are_required_autofilled_and_limited_to_used_placeholders(): void
+    {
+        Storage::fake('letter-private');
+        $organizationId = $this->createOrganization();
+        $requester = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($requester, $organizationId);
+        $recipient = User::factory()->create(['status' => 'active', 'name' => 'Profile Recipient']);
+        $this->giveMembership($recipient, $organizationId);
+        $recipientMembershipId = $this->membershipId($recipient, $organizationId);
+        $departmentId = (string) Str::ulid();
+        DB::connection('core')->table('departments')->insert([
+            'id' => $departmentId,
+            'organization_id' => $organizationId,
+            'sub_organization_id' => null,
+            'scope_id' => $organizationId,
+            'name' => 'Finance',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::connection('core')->table('memberships')
+            ->where('id', $recipientMembershipId)
+            ->update([
+                'employee_no' => 'EMP-104',
+                'job_title' => 'Finance Manager',
+                'department_id' => $departmentId,
+                'join_date' => '2024-02-03',
+                'probation_end_date' => '2024-05-03',
+                'gender' => 'female',
+                'marital_status' => 'married',
+                'home_address' => '12 Main Street',
+                'last_working_date' => '2026-03-31',
+                'phone_number' => '0123456789',
+                'identification_number' => 'ID-104',
+            ]);
+
+        [$templateId, $versionId] = $this->createPublishedTemplate($organizationId);
+        $fields = [
+            ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+            ['key' => 'employee_no', 'label' => 'Employee number', 'type' => 'number', 'required' => false],
+            ['key' => 'job_title', 'label' => 'Job title', 'type' => 'text', 'required' => false],
+            ['key' => 'department', 'label' => 'Department', 'type' => 'text', 'required' => false],
+            ['key' => 'probation_end_date', 'label' => 'Probation end date', 'type' => 'date', 'required' => false],
+            ['key' => 'join_date', 'label' => 'Join date', 'type' => 'date', 'required' => false],
+            ['key' => 'gender', 'label' => 'Gender', 'type' => 'text', 'required' => false],
+            ['key' => 'marital_status', 'label' => 'Marital status', 'type' => 'text', 'required' => false],
+            ['key' => 'home_address', 'label' => 'Home address', 'type' => 'textarea', 'required' => false],
+            ['key' => 'last_working_date', 'label' => 'Last working date', 'type' => 'date', 'required' => false],
+            ['key' => 'phone_number', 'label' => 'Phone number', 'type' => 'text', 'required' => false],
+            ['key' => 'identification_number', 'label' => 'Identification number', 'type' => 'text', 'required' => false],
+        ];
+        DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $versionId)
+            ->update([
+                'fields' => json_encode($fields, JSON_THROW_ON_ERROR),
+                'body_html' => '<p>{{recipient_name}} · {{employee_no}} · {{job_title}} · {{probation_end_date}} · {{join_date}} · {{gender}} · {{marital_status}} · {{home_address}} · {{last_working_date}} · {{phone_number}} · {{identification_number}}</p>',
+            ]);
+
+        $this->actingAs($requester)->withSession(['letter.organization_id' => $organizationId]);
+        $this->get(route('letter-requests.create', $templateId))
+            ->assertOk()
+            ->assertSee('data-member-data-field="employee_no"', false)
+            ->assertSee('readonly required data-member-data-field="employee_no"', false)
+            ->assertSee('type="date"', false)
+            ->assertSee('type="tel"', false)
+            ->assertSee('id="field-home_address"', false)
+            ->assertDontSee('id="field-department"', false);
+
+        $response = $this->getJson(route('letter-requests.recipient-data', $templateId).'?'.http_build_query([
+            'template_version_id' => $versionId,
+            'recipient_membership_id' => $recipientMembershipId,
+        ]));
+        $response->assertOk()->assertExactJson([
+            'values' => [
+                'employee_no' => 'EMP-104',
+                'job_title' => 'Finance Manager',
+                'probation_end_date' => '2024-05-03',
+                'join_date' => '2024-02-03',
+                'gender' => 'Female',
+                'marital_status' => 'Married',
+                'home_address' => '12 Main Street',
+                'last_working_date' => '2026-03-31',
+                'phone_number' => '0123456789',
+                'identification_number' => 'ID-104',
+            ],
+        ]);
+
+        $otherOrganizationId = $this->createOrganization('member-data-other-org');
+        $externalRecipient = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($externalRecipient, $otherOrganizationId);
+        $this->getJson(route('letter-requests.recipient-data', $templateId).'?'.http_build_query([
+            'template_version_id' => $versionId,
+            'recipient_membership_id' => $this->membershipId($externalRecipient, $otherOrganizationId),
+        ]))->assertUnprocessable();
+
+        $response = $this->post(route('letter-requests.store', $templateId), [
+            'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
+            'field_values' => [
+                'recipient_name' => $recipientMembershipId,
+                'employee_no' => 'FORGED',
+                'last_working_date' => '2000-01-01',
+            ],
+        ]);
+
+        $generatedLetter = DB::connection('letter')->table('generated_letters')->first();
+        $this->assertNotNull($generatedLetter);
+        $response->assertRedirect(route('generated-letters.download', $generatedLetter->id));
+        $fieldValues = json_decode($generatedLetter->field_values, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('EMP-104', $fieldValues['employee_no']);
+        $this->assertSame('2026-03-31', $fieldValues['last_working_date']);
+        $this->assertArrayNotHasKey('department', $fieldValues);
+    }
+
+    public function test_used_member_data_field_requires_a_saved_recipient_value(): void
+    {
+        $organizationId = $this->createOrganization();
+        $requester = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($requester, $organizationId);
+        $recipient = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($recipient, $organizationId);
+        $recipientMembershipId = $this->membershipId($recipient, $organizationId);
+        [$templateId, $versionId] = $this->createPublishedTemplate($organizationId);
+        DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $versionId)
+            ->update([
+                'fields' => json_encode([
+                    ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+                    ['key' => 'employee_no', 'label' => 'Employee number', 'type' => 'text', 'required' => false],
+                ], JSON_THROW_ON_ERROR),
+                'body_html' => '<p>{{recipient_name}} {{employee_no}}</p>',
+            ]);
+
+        $this->actingAs($requester)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->from(route('letter-requests.create', $templateId))
+            ->post(route('letter-requests.store', $templateId), [
+                'template_version_id' => $versionId,
+                'sub_organization_id' => 'organization',
+                'field_values' => [
+                    'recipient_name' => $recipientMembershipId,
+                    'employee_no' => 'Client supplied value',
+                ],
+            ])
+            ->assertRedirect(route('letter-requests.create', $templateId))
+            ->assertSessionHasErrors('field_values.employee_no');
+        $this->assertSame(0, DB::connection('letter')->table('generated_letters')->count());
     }
 
     public function test_template_download_provides_pdf_and_docx_for_the_active_organization(): void
@@ -366,6 +519,7 @@ class ExampleTest extends TestCase
             ->withSession(['letter.organization_id' => $organizationId])
             ->post(route('letter-requests.store', $templateId), [
                 'template_version_id' => $versionId,
+                'sub_organization_id' => 'organization',
                 'field_values' => ['recipient_name' => $recipientMembershipId],
             ]);
 
@@ -408,6 +562,7 @@ class ExampleTest extends TestCase
         $this->from(route('letter-requests.create', $templateId))
             ->post(route('letter-requests.store', $templateId), [
                 'template_version_id' => $versionId,
+                'sub_organization_id' => 'organization',
                 'field_values' => ['recipient_name' => $inactiveMembershipId],
             ])
             ->assertRedirect(route('letter-requests.create', $templateId))
@@ -415,6 +570,7 @@ class ExampleTest extends TestCase
 
         $this->post(route('letter-requests.store', $templateId), [
             'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
             'field_values' => ['recipient_name' => $externalMembershipId],
         ])
             ->assertRedirect(route('letter-requests.create', $templateId))
@@ -447,6 +603,7 @@ class ExampleTest extends TestCase
             ->withSession(['letter.organization_id' => $organizationId])
             ->post(route('letter-requests.store', $templateId), [
                 'template_version_id' => $draftVersionId,
+                'sub_organization_id' => 'organization',
                 'field_values' => ['recipient_name' => 'Should not generate'],
             ])
             ->assertNotFound();
@@ -468,6 +625,10 @@ class ExampleTest extends TestCase
         $this->get('/templates/create')
             ->assertOk()
             ->assertSee('data-template-builder', false)
+            ->assertSee('data-member-data-field-select', false)
+            ->assertSee('data-add-member-data-field', false)
+            ->assertSee('value="employee_no"', false)
+            ->assertSee('Last working date')
             ->assertSee('data-template-tab="header"', false)
             ->assertSee('data-template-tab="footer"', false)
             ->assertSee('data-template-tab="letterhead"', false)
@@ -490,6 +651,7 @@ class ExampleTest extends TestCase
         $this->post('/templates', [
             'title' => 'Employment confirmation',
             'description' => 'Confirmation letter',
+            'scope' => 'all',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -539,6 +701,7 @@ class ExampleTest extends TestCase
         $this->post('/templates', [
             'title' => 'Invalid placeholder template',
             'description' => '',
+            'scope' => 'all',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -578,6 +741,7 @@ class ExampleTest extends TestCase
         $this->saveTemplateWithoutBody('POST', route('templates.store'), [
             'title' => 'Chunked template',
             'description' => '',
+            'scope' => 'all',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -611,6 +775,7 @@ class ExampleTest extends TestCase
         $this->saveTemplateWithoutBody('PUT', route('templates.update', $template->getKey()), [
             'title' => 'Chunked template with image',
             'description' => '',
+            'scope' => 'all',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -666,6 +831,7 @@ class ExampleTest extends TestCase
         $this->put(route('templates.update', $templateId), [
             'title' => 'Updated letterhead',
             'description' => '',
+            'scope' => 'all',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -754,10 +920,18 @@ class ExampleTest extends TestCase
         $hr = User::factory()->create(['status' => 'active']);
         $organizationId = $this->createOrganization();
         $otherOrganizationId = $this->createOrganization();
+        $subOrganizationId = $this->createSubOrganization($organizationId, 'Filter Subsidiary');
         $this->giveMembership($hr, $organizationId, role: 'hr');
 
         $organizationMember = User::factory()->create(['status' => 'active', 'name' => 'Shared organization member']);
         $this->giveMembership($organizationMember, $organizationId);
+
+        $subsidiaryMember = User::factory()->create(['status' => 'active', 'name' => 'Subsidiary member']);
+        $this->giveMembership($subsidiaryMember, $organizationId);
+        DB::connection('core')->table('memberships')
+            ->where('organization_id', $organizationId)
+            ->where('user_id', $subsidiaryMember->getAuthIdentifier())
+            ->update(['sub_organization_id' => $subOrganizationId]);
 
         $otherOrganizationMember = User::factory()->create(['status' => 'active', 'name' => 'Different organization member']);
         $this->giveMembership($otherOrganizationMember, $otherOrganizationId);
@@ -767,11 +941,26 @@ class ExampleTest extends TestCase
             ->get('/administration/members')
             ->assertOk()
             ->assertSee('Shared organization member')
+            ->assertSee('Subsidiary member')
+            ->assertSee('name="placement"', false)
+            ->assertSee('All organizations')
             ->assertDontSee('Different organization member');
 
         $this->get('/administration/members?search=Shared&role=employee&status=active')
             ->assertOk()
             ->assertSee('Shared organization member')
+            ->assertDontSee('Different organization member');
+
+        $this->get('/administration/members?placement=organization')
+            ->assertOk()
+            ->assertSee('Shared organization member')
+            ->assertDontSee('Subsidiary member')
+            ->assertDontSee('Different organization member');
+
+        $this->get('/administration/members?placement='.$subOrganizationId)
+            ->assertOk()
+            ->assertSee('Subsidiary member')
+            ->assertDontSee('Shared organization member')
             ->assertDontSee('Different organization member');
 
         $this->get('/administration/access')
@@ -884,6 +1073,58 @@ class ExampleTest extends TestCase
         ], 'letter');
     }
 
+    public function test_global_super_admin_keeps_all_letter_permissions_and_cannot_be_overridden(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+            'name' => 'Global Super Admin',
+        ]);
+        $organizationId = $this->createOrganization();
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
+        $membershipId = $this->membershipId($superAdmin, $organizationId);
+        $now = now();
+        $deniedPermissions = [
+            'letter.templates.view',
+            'letter.departments.manage',
+            'letter.activity.view',
+        ];
+        DB::connection('letter')->table('letter_member_permission_overrides')->insert(
+            array_map(fn (string $permission): array => [
+                'id' => (string) Str::ulid(),
+                'organization_id' => $organizationId,
+                'membership_id' => $membershipId,
+                'permission' => $permission,
+                'allowed' => false,
+                'updated_by_user_id' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ], $deniedPermissions),
+        );
+
+        $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get(route('admin.access'))
+            ->assertOk()
+            ->assertSee('Global super-administrators always retain all Letter permissions.')
+            ->assertDontSee('<td><strong>Super administrator</strong></td>', false)
+            ->assertDontSee('<th>Organizations</th>', false)
+            ->assertDontSee('name="permission_editor_membership" value="'.$membershipId.'"', false);
+
+        $this->get(route('admin.departments.index'))->assertOk();
+        $this->get(route('admin.activity'))->assertOk();
+        $this->put(route('admin.access.member-permissions.update', $membershipId), [
+            'permissions' => array_fill_keys($deniedPermissions, 'deny'),
+        ])->assertNotFound();
+
+        $this->assertDatabaseHas('letter_member_permission_overrides', [
+            'organization_id' => $organizationId,
+            'membership_id' => $membershipId,
+            'permission' => 'letter.departments.manage',
+            'allowed' => false,
+        ], 'letter');
+    }
+
     public function test_activity_log_shows_actor_template_recipient_and_audit_references_without_field_values(): void
     {
         $admin = User::factory()->create(['status' => 'active', 'name' => 'Audit Actor']);
@@ -943,10 +1184,14 @@ class ExampleTest extends TestCase
             ->assertSee('Test letter')
             ->assertSee('Jordan Recipient')
             ->assertSee('PDF')
-            ->assertSee('192.0.2.14')
+            ->assertDontSee('IP address')
+            ->assertDontSee('192.0.2.14')
+            ->assertDontSee('class="activity-details"', false)
+            ->assertDontSee('<pre>', false)
             ->assertSee($audit->getKey())
             ->assertSee($generatedLetterId)
             ->assertDontSee('do-not-show');
+        $this->assertSame('192.0.2.14', $audit->ip_address);
     }
 
     public function test_member_management_saves_the_shared_core_profile_and_membership_details(): void
@@ -1298,10 +1543,11 @@ class ExampleTest extends TestCase
         ], 'core');
     }
 
-    public function test_letter_member_management_is_edit_only(): void
+    public function test_letter_member_management_can_add_existing_members_and_edit_them(): void
     {
         $hr = User::factory()->create(['status' => 'active']);
         $organizationId = $this->createOrganization();
+        $subsidiaryId = $this->createSubOrganization($organizationId, 'Member subsidiary');
         $this->giveMembership($hr, $organizationId, role: 'hr');
         $member = User::factory()->create([
             'status' => 'active',
@@ -1317,18 +1563,83 @@ class ExampleTest extends TestCase
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/administration/members?drawer=add')
             ->assertOk()
-            ->assertDontSee('data-open="true"', false)
-            ->assertDontSee('Add existing member');
+            ->assertSee('data-open="true"', false)
+            ->assertSee('Add user')
+            ->assertSee('Syazna account email')
+            ->assertSee('data-wizard-step="4"', false)
+            ->assertSee('Reporting lines')
+            ->assertSee('Main organization: Letter Test Organization')
+            ->assertSee('Member subsidiary');
 
-        $this->post('/administration/members')
-            ->assertStatus(405);
+        $newMember = User::factory()->create([
+            'status' => 'active',
+            'email' => 'new.member@example.test',
+        ]);
+        $joinDate = now()->toDateString();
+        $this->from('/administration/members?drawer=add')
+            ->post('/administration/members', [
+                'email' => $newMember->email,
+                'name' => 'New Member Profile',
+                'role' => 'manager',
+                'status' => 'active',
+                'gender' => 'female',
+                'phone_number' => '0123456789',
+                'employee_no' => 'EMP-100',
+                'sub_organization_id' => $subsidiaryId,
+                'join_date' => $joinDate,
+            ])
+            ->assertRedirectToRoute('admin.members');
+        $this->assertDatabaseHas('users', [
+            'id' => $newMember->getAuthIdentifier(),
+            'name' => 'New Member Profile',
+        ], 'core');
+        $this->assertDatabaseHas('memberships', [
+            'organization_id' => $organizationId,
+            'user_id' => $newMember->getAuthIdentifier(),
+            'role' => 'manager',
+            'status' => 'active',
+            'gender' => 'female',
+            'phone_number' => '0123456789',
+            'employee_no' => 'EMP-100',
+            'sub_organization_id' => $subsidiaryId,
+            'join_date' => $joinDate,
+        ], 'core');
+        $this->get('/administration/members')
+            ->assertOk()
+            ->assertSee('Member subsidiary')
+            ->assertSee('Main organization: Letter Test Organization');
 
-        $this->assertDatabaseCount('memberships', 2, 'core');
+        $this->from('/administration/members?drawer=add')
+            ->followingRedirects()
+            ->post('/administration/members', [
+                'email' => $newMember->email,
+                'name' => 'New Member Profile',
+                'role' => 'employee',
+                'status' => 'active',
+                'join_date' => $joinDate,
+            ])
+            ->assertOk()
+            ->assertSee('data-initial-step="1"', false)
+            ->assertSee('This user is already a member of this organization.');
+
+        $anotherMember = User::factory()->create(['status' => 'active']);
+        $this->from('/administration/members?drawer=add')
+            ->post('/administration/members', [
+                'email' => $anotherMember->email,
+                'name' => $anotherMember->name,
+                'role' => 'admin',
+                'status' => 'active',
+                'join_date' => $joinDate,
+            ])
+            ->assertSessionHasErrors('role');
+
+        $this->assertDatabaseCount('memberships', 3, 'core');
 
         $updatePayload = [
             'name' => $member->name,
             'role' => 'manager',
             'status' => 'active',
+            'sub_organization_id' => $subsidiaryId,
             'join_date' => now()->toDateString(),
         ];
         $this->put('/administration/members/'.$membershipId, $updatePayload)
@@ -1337,6 +1648,7 @@ class ExampleTest extends TestCase
             'id' => $membershipId,
             'organization_id' => $organizationId,
             'role' => 'manager',
+            'sub_organization_id' => $subsidiaryId,
         ], 'core');
 
         $this->put('/administration/members/'.$membershipId, array_merge($updatePayload, ['role' => 'admin']))
@@ -1368,6 +1680,8 @@ class ExampleTest extends TestCase
             ->assertSee('data-wizard-next', false)
             ->assertSee('data-wizard-prev', false)
             ->assertSee('data-wizard-submit', false)
+            ->assertSee('id="member-status" name="status" required', false)
+            ->assertDontSee('id="member-status" name="status" required disabled', false)
             ->assertSee('Organization placement')
             ->assertSee('Employment details')
             ->assertSee('Not assigned')
@@ -1605,6 +1919,775 @@ class ExampleTest extends TestCase
         $this->get('/')->assertOk()->assertSee('data-organization-switcher', false);
     }
 
+    public function test_system_maintenance_is_super_admin_only_and_catalog_changes_are_audited(): void
+    {
+        $organizationId = $this->createOrganization();
+        $member = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($member, $organizationId, role: 'admin');
+
+        $this->actingAs($member)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/')
+            ->assertOk()
+            ->assertDontSee('Maintenance');
+        $this->get('/maintenance')->assertForbidden();
+
+        $this->post('/maintenance/categories', [
+            'name' => 'Restricted',
+        ])->assertForbidden();
+        $this->put('/maintenance/categories/employment-changes', [
+            'name' => 'Employment',
+        ])->assertForbidden();
+        $this->patch('/maintenance/categories/employment-changes/status', [
+            'is_active' => false,
+        ])->assertForbidden();
+        $this->post('/maintenance/types', [
+            'category_id' => 'employment-changes',
+            'name' => 'Blocked',
+        ])->assertForbidden();
+        $this->put('/maintenance/types/offer', [
+            'category_id' => 'recruitment-onboarding',
+            'name' => 'Offer',
+        ])->assertForbidden();
+        $this->patch('/maintenance/types/offer/status', [
+            'is_active' => false,
+        ])->assertForbidden();
+        $this->patch('/maintenance/system-mode', [
+            'enabled' => true,
+        ])->assertForbidden();
+
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $maintenancePage = $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/maintenance')
+            ->assertOk()
+            ->assertSee('ORGANIZATION')
+            ->assertSee('Maintenance')
+            ->assertSee('Letter categories');
+        $navigation = $maintenancePage->getContent();
+        $this->assertSame(
+            1,
+            preg_match('/<div class="nav-group">\s*<p class="sidebar-label">SYAZNA<\/p>(.*?)<\/div>/s', $navigation, $syaznaNavigation),
+        );
+        $this->assertStringContainsString('href="'.route('maintenance.index').'"', $syaznaNavigation[1]);
+        $this->assertStringNotContainsString('<p class="sidebar-label">SYSTEM</p>', $navigation);
+
+        $this->post('/maintenance/categories', [
+            'name' => 'Restricted',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->put('/maintenance/categories/restricted', [
+            'name' => 'General',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->post('/maintenance/types', [
+            'category_id' => 'restricted',
+            'name' => 'New letter',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->patch('/maintenance/types/new-letter/status', [
+            'is_active' => false,
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->patch('/maintenance/categories/restricted/status', [
+            'is_active' => false,
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->followingRedirects()
+            ->from('/maintenance')
+            ->patch('/maintenance/types/new-letter/status', ['is_active' => true])
+            ->assertOk()
+            ->assertSee('app-toast--error', false)
+            ->assertSee('Activate the category before activating this letter type.');
+        $this->patch('/maintenance/categories/restricted/status', [
+            'is_active' => true,
+        ])->assertRedirectToRoute('maintenance.index');
+
+        $this->assertDatabaseHas('letter_type_categories', [
+            'organization_id' => $organizationId,
+            'id' => 'restricted',
+            'name' => 'General',
+            'sort_order' => 0,
+        ], 'letter');
+        $this->assertDatabaseHas('letter_types', [
+            'organization_id' => $organizationId,
+            'id' => 'new-letter',
+            'is_active' => false,
+        ], 'letter');
+        $this->assertDatabaseHas('maintenance_audits', [
+            'organization_id' => $organizationId,
+            'actor_user_id' => $superAdmin->getAuthIdentifier(),
+            'action' => 'letter.maintenance.category.created',
+            'subject_type' => 'category',
+            'subject_id' => 'restricted',
+        ], 'letter');
+        $this->assertDatabaseHas('maintenance_audits', [
+            'organization_id' => $organizationId,
+            'action' => 'letter.maintenance.type.deactivated',
+            'subject_id' => 'new-letter',
+        ], 'letter');
+        $this->get('/maintenance')
+            ->assertOk()
+            ->assertSee('Recent maintenance changes')
+            ->assertSee('Category created')
+            ->assertSee('app-toast--success', false)
+            ->assertSee($superAdmin->name)
+            ->assertDontSee('<code>new-letter</code>', false);
+
+        $catalog = app(LetterTypeCatalog::class);
+        $this->assertFalse($catalog->isActive($organizationId, 'new-letter'));
+        $this->assertFalse($catalog->types($organizationId)->contains('id', 'new-letter'));
+        $this->assertTrue($catalog->types($organizationId, true)->contains('id', 'new-letter'));
+        $this->assertTrue($catalog->categories($organizationId, true)->contains('id', 'restricted'));
+
+        $this->post('/locale/switch', ['locale' => 'ms'])->assertRedirect();
+        $this->get('/maintenance')
+            ->assertOk()
+            ->assertSee('Penyelenggaraan')
+            ->assertSee('Kategori surat');
+    }
+
+    public function test_catalog_identifiers_are_generated_and_unused_items_can_be_permanently_deleted(): void
+    {
+        $organizationId = $this->createOrganization();
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationId]);
+
+        $this->get('/maintenance?drawer=create-category')
+            ->assertOk()
+            ->assertDontSee('Identifier')
+            ->assertDontSee('maintenance-category-id');
+        $this->post('/maintenance/categories', [
+            'id' => 'manually-chosen-category',
+            'name' => 'Unused category',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->assertDatabaseHas('letter_type_categories', [
+            'organization_id' => $organizationId,
+            'id' => 'unused-category',
+            'name' => 'Unused category',
+        ], 'letter');
+
+        $this->get('/maintenance?drawer=create-type')
+            ->assertOk()
+            ->assertDontSee('Identifier')
+            ->assertDontSee('maintenance-type-id');
+        $this->post('/maintenance/types', [
+            'id' => 'manually-chosen-type',
+            'category_id' => 'unused-category',
+            'name' => 'Unused type',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->post('/maintenance/types', [
+            'category_id' => 'unused-category',
+            'name' => 'Offer',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->assertDatabaseHas('letter_types', [
+            'organization_id' => $organizationId,
+            'id' => 'unused-type',
+            'category_id' => 'unused-category',
+        ], 'letter');
+        $this->assertDatabaseHas('letter_types', [
+            'organization_id' => $organizationId,
+            'id' => 'offer-2',
+            'category_id' => 'unused-category',
+        ], 'letter');
+
+        [$templateId] = $this->createPublishedTemplate($organizationId);
+        $this->get('/maintenance')
+            ->assertOk()
+            ->assertDontSee('Identifier')
+            ->assertDontSee('<code>unused-category</code>', false)
+            ->assertDontSee('<code>unused-type</code>', false)
+            ->assertSee('data-confirm="Permanently delete this category and its letter types?"', false)
+            ->assertSee('data-confirm="Permanently delete this letter type?"', false)
+            ->assertSee('title="This category cannot be deleted while templates use it."', false)
+            ->assertSee('title="This letter type cannot be deleted while templates use it."', false);
+        $this->delete(route('maintenance.types.destroy', 'offer'))
+            ->assertSessionHasErrors('type');
+        $this->delete(route('maintenance.categories.destroy', 'recruitment-onboarding'))
+            ->assertSessionHasErrors('category');
+        $this->assertDatabaseHas('letter_templates', [
+            'id' => $templateId,
+            'letter_type_id' => 'offer',
+        ], 'letter');
+
+        $this->delete(route('maintenance.types.destroy', 'unused-type'))
+            ->assertRedirectToRoute('maintenance.index')
+            ->assertSessionHas('status', 'Letter type permanently deleted.');
+        $this->assertDatabaseMissing('letter_types', [
+            'organization_id' => $organizationId,
+            'id' => 'unused-type',
+        ], 'letter');
+        $this->delete(route('maintenance.categories.destroy', 'unused-category'))
+            ->assertRedirectToRoute('maintenance.index')
+            ->assertSessionHas('status', 'Category permanently deleted.');
+        $this->assertDatabaseMissing('letter_type_categories', [
+            'organization_id' => $organizationId,
+            'id' => 'unused-category',
+        ], 'letter');
+        $this->assertDatabaseMissing('letter_types', [
+            'organization_id' => $organizationId,
+            'id' => 'offer-2',
+        ], 'letter');
+        $this->assertDatabaseHas('maintenance_audits', [
+            'organization_id' => $organizationId,
+            'action' => 'letter.maintenance.type.deleted',
+            'subject_id' => 'unused-type',
+        ], 'letter');
+        $this->assertDatabaseHas('maintenance_audits', [
+            'organization_id' => $organizationId,
+            'action' => 'letter.maintenance.category.deleted',
+            'subject_id' => 'unused-category',
+        ], 'letter');
+    }
+
+    public function test_letter_categories_and_types_are_ordered_alphabetically(): void
+    {
+        $organizationId = $this->createOrganization();
+        $letter = DB::connection('letter');
+        $letter->table('letter_type_categories')
+            ->where('organization_id', $organizationId)
+            ->where('id', 'conduct-performance')
+            ->update(['name' => 'Alpha category', 'sort_order' => 60]);
+        $letter->table('letter_type_categories')
+            ->where('organization_id', $organizationId)
+            ->where('id', 'recruitment-onboarding')
+            ->update(['name' => 'Zulu category', 'sort_order' => 0]);
+        $letter->table('letter_types')
+            ->where('organization_id', $organizationId)
+            ->where('id', 'warning')
+            ->update(['name' => 'Zulu type', 'sort_order' => 0]);
+        $letter->table('letter_types')
+            ->where('organization_id', $organizationId)
+            ->where('id', 'offer')
+            ->update(['name' => 'Beta type', 'sort_order' => 0]);
+        $letter->table('letter_types')->insert([
+            'organization_id' => $organizationId,
+            'id' => 'alpha-type',
+            'category_id' => 'conduct-performance',
+            'name' => 'Alpha type',
+            'sort_order' => 90,
+            'is_active' => true,
+        ]);
+
+        $catalog = app(LetterTypeCatalog::class);
+        $this->assertSame(
+            ['Alpha category', 'Zulu category'],
+            $catalog->categories($organizationId, includeInactive: true)->pluck('name')->all(),
+        );
+        $this->assertSame(
+            ['Alpha type', 'Zulu type', 'Beta type'],
+            $catalog->types($organizationId, includeInactive: true)->pluck('name')->all(),
+        );
+
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationId])
+            ->get('/maintenance')
+            ->assertOk()
+            ->assertSeeInOrder(['Alpha category', 'Zulu category'])
+            ->assertSeeInOrder(['Alpha type', 'Beta type', 'Zulu type'])
+            ->assertDontSee('Sort order')
+            ->assertDontSee('name="sort_order"', false);
+    }
+
+    public function test_maintenance_catalogs_and_mode_are_scoped_to_the_selected_organization(): void
+    {
+        $organizationA = $this->createOrganization();
+        $organizationB = $this->createOrganization('second-letter-test-organization');
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+
+        $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationA]);
+        $this->post('/maintenance/categories', [
+            'name' => 'Organization A category',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->post('/maintenance/types', [
+            'category_id' => 'organization-a-category',
+            'name' => 'Organization A type',
+        ])->assertRedirectToRoute('maintenance.index');
+
+        $this->withSession(['letter.organization_id' => $organizationB])
+            ->get('/maintenance')
+            ->assertOk()
+            ->assertDontSee('Organization A category')
+            ->assertDontSee('Organization A type');
+        $this->post('/maintenance/categories', [
+            'name' => 'Organization B category',
+        ])->assertRedirectToRoute('maintenance.index');
+        $this->post('/maintenance/types', [
+            'category_id' => 'organization-b-category',
+            'name' => 'Organization B type',
+        ])->assertRedirectToRoute('maintenance.index');
+
+        $this->withSession(['letter.organization_id' => $organizationA])
+            ->patch('/maintenance/system-mode', ['enabled' => true])
+            ->assertRedirectToRoute('maintenance.index');
+
+        $catalog = app(LetterTypeCatalog::class);
+        $this->assertSame('Organization A type', $catalog->findForDisplay($organizationA, 'organization-a-type')->name);
+        $this->assertSame('Organization B type', $catalog->findForDisplay($organizationB, 'organization-b-type')->name);
+        $maintenanceMode = app(SystemMaintenanceMode::class);
+        $this->assertTrue($maintenanceMode->isEnabled($organizationA));
+        $this->assertFalse($maintenanceMode->isEnabled($organizationB));
+
+        $member = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($member, $organizationB);
+        $this->actingAs($member)
+            ->withSession(['letter.organization_id' => $organizationB])
+            ->get('/')
+            ->assertOk()
+            ->assertSee('Welcome, '.$member->name);
+    }
+
+    public function test_letter_pages_resolve_catalog_labels_within_the_active_organization(): void
+    {
+        $organizationA = $this->createOrganization();
+        $organizationB = $this->createOrganization('catalog-isolation-organization');
+        $user = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($user, $organizationA, role: 'hr');
+        $this->giveMembership($user, $organizationB, role: 'hr');
+
+        foreach ([
+            [$organizationA, 'Organization A category', 'Organization A type'],
+            [$organizationB, 'Organization B category', 'Organization B type'],
+        ] as [$organizationId, $categoryName, $typeName]) {
+            DB::connection('letter')->table('letter_type_categories')
+                ->where('organization_id', $organizationId)
+                ->where('id', 'recruitment-onboarding')
+                ->update(['name' => $categoryName]);
+            DB::connection('letter')->table('letter_types')
+                ->where('organization_id', $organizationId)
+                ->where('id', 'offer')
+                ->update(['name' => $typeName]);
+        }
+
+        [$templateA, $versionA] = $this->createPublishedTemplate($organizationA);
+        [$templateB, $versionB] = $this->createPublishedTemplate($organizationB);
+        foreach ([
+            [$organizationA, $templateA, $versionA, 'Organization A recipient'],
+            [$organizationB, $templateB, $versionB, 'Organization B recipient'],
+        ] as [$organizationId, $templateId, $versionId, $recipientName]) {
+            DB::connection('letter')->table('generated_letters')->insert([
+                'id' => (string) Str::ulid(),
+                'organization_id' => $organizationId,
+                'template_id' => $templateId,
+                'template_version_id' => $versionId,
+                'recipient_name_snapshot' => $recipientName,
+                'field_values' => json_encode([], JSON_THROW_ON_ERROR),
+                'output_format' => 'pdf',
+                'generated_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($user)->withSession(['letter.organization_id' => $organizationA]);
+        $this->get('/templates?category=recruitment-onboarding&letter_type_id=offer')
+            ->assertOk()
+            ->assertSee('Organization A category')
+            ->assertSee('Organization A type')
+            ->assertDontSee('Organization B category')
+            ->assertDontSee('Organization B type');
+        $this->get('/letters/request?category=recruitment-onboarding&letter_type_id=offer')
+            ->assertOk()
+            ->assertSee('Organization A category')
+            ->assertSee('Organization A type')
+            ->assertDontSee('Organization B category')
+            ->assertDontSee('Organization B type');
+        $this->get('/generated-letters?category=recruitment-onboarding&letter_type_id=offer')
+            ->assertOk()
+            ->assertSee('Organization A recipient')
+            ->assertSee('Organization A category')
+            ->assertSee('Organization A type')
+            ->assertDontSee('Organization B recipient')
+            ->assertDontSee('Organization B category')
+            ->assertDontSee('Organization B type');
+
+        $this->withSession(['letter.organization_id' => $organizationB]);
+        $this->get('/templates?category=recruitment-onboarding&letter_type_id=offer')
+            ->assertOk()
+            ->assertSee('Organization B category')
+            ->assertSee('Organization B type')
+            ->assertDontSee('Organization A category')
+            ->assertDontSee('Organization A type');
+        $this->get('/letters/request?category=recruitment-onboarding&letter_type_id=offer')
+            ->assertOk()
+            ->assertSee('Organization B category')
+            ->assertSee('Organization B type')
+            ->assertDontSee('Organization A category')
+            ->assertDontSee('Organization A type');
+        $this->get('/generated-letters?category=recruitment-onboarding&letter_type_id=offer')
+            ->assertOk()
+            ->assertSee('Organization B recipient')
+            ->assertSee('Organization B category')
+            ->assertSee('Organization B type')
+            ->assertDontSee('Organization A recipient')
+            ->assertDontSee('Organization A category')
+            ->assertDontSee('Organization A type');
+    }
+
+    public function test_templates_and_generated_letters_can_be_scoped_to_sub_organizations(): void
+    {
+        Storage::fake('letter-private');
+        $organizationId = $this->createOrganization();
+        $subsidiaryA = $this->createSubOrganization($organizationId, 'Subsidiary A');
+        $subsidiaryB = $this->createSubOrganization($organizationId, 'Subsidiary B');
+        $hr = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($hr, $organizationId, role: 'hr');
+        $recipient = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($recipient, $organizationId);
+        $recipientMembershipId = $this->membershipId($recipient, $organizationId);
+
+        $this->actingAs($hr)->withSession(['letter.organization_id' => $organizationId]);
+        $this->get('/templates/create')
+            ->assertOk()
+            ->assertSee('name="scope"', false)
+            ->assertSee('All of Letter Test Organization')
+            ->assertSee('Only Letter Test Organization')
+            ->assertSee('Subsidiary A')
+            ->assertSee('Subsidiary B');
+
+        $this->post('/templates', [
+            'title' => 'Subsidiary A template',
+            'scope' => $subsidiaryA,
+            'letter_type_id' => 'offer',
+            'fields_json' => json_encode([
+                ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+            ], JSON_THROW_ON_ERROR),
+            'body_html' => '<p>Dear {{recipient_name}}</p>',
+        ])->assertRedirect(route('templates.index'));
+        $subsidiaryTemplate = LetterTemplate::query()
+            ->where('title', 'Subsidiary A template')
+            ->firstOrFail();
+        $version = DB::connection('letter')->table('letter_template_versions')
+            ->where('template_id', $subsidiaryTemplate->getKey())
+            ->firstOrFail();
+        $this->assertSame($subsidiaryA, $subsidiaryTemplate->getAttribute('sub_organization_id'));
+        $this->assertSame('sub_organization', $subsidiaryTemplate->getAttribute('scope'));
+        $this->assertSame($subsidiaryA, $version->sub_organization_id);
+
+        $this->post('/templates', [
+            'title' => 'All-scope created template',
+            'scope' => 'all',
+            'letter_type_id' => 'offer',
+            'fields_json' => json_encode([
+                ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+            ], JSON_THROW_ON_ERROR),
+            'body_html' => '<p>All-scope template</p>',
+        ])->assertRedirect(route('templates.index'));
+        $allScopeCreatedTemplate = LetterTemplate::query()
+            ->where('title', 'All-scope created template')
+            ->firstOrFail();
+        $this->assertSame('all', $allScopeCreatedTemplate->getAttribute('scope'));
+        $this->assertNull($allScopeCreatedTemplate->getAttribute('sub_organization_id'));
+
+        $otherOrganizationId = $this->createOrganization('foreign-subsidiary-scope-test');
+        $foreignSubsidiary = $this->createSubOrganization($otherOrganizationId, 'Foreign subsidiary');
+        $this->from('/templates/create')
+            ->post('/templates', [
+                'title' => 'Foreign scope template',
+                    'scope' => $foreignSubsidiary,
+                'letter_type_id' => 'offer',
+                'fields_json' => '[]',
+                'body_html' => '<p>Invalid scope</p>',
+            ])
+            ->assertRedirect('/templates/create')
+            ->assertSessionHasErrors('scope');
+        $this->assertDatabaseMissing('letter_templates', [
+            'title' => 'Foreign scope template',
+        ], 'letter');
+
+        [$allScopeTemplateId] = $this->createPublishedTemplate($organizationId);
+        DB::connection('letter')->table('letter_templates')
+            ->where('id', $allScopeTemplateId)
+            ->update(['title' => 'All-scope template']);
+        [$organizationTemplateId, $organizationVersionId] = $this->createPublishedTemplate($organizationId);
+        DB::connection('letter')->table('letter_templates')
+            ->where('id', $organizationTemplateId)
+            ->update([
+                'title' => 'Organization-only template',
+                'scope' => 'organization',
+            ]);
+        [$subsidiaryBTemplateId, $subsidiaryBVersionId] = $this->createPublishedTemplate($organizationId);
+        DB::connection('letter')->table('letter_templates')
+            ->where('id', $subsidiaryBTemplateId)
+            ->update([
+                'title' => 'Subsidiary B template',
+                'sub_organization_id' => $subsidiaryB,
+                'scope' => 'sub_organization',
+            ]);
+        DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $subsidiaryBVersionId)
+            ->update(['sub_organization_id' => $subsidiaryB]);
+        $this->post(route('templates.publish', $subsidiaryTemplate->getKey()))
+            ->assertRedirect(route('templates.index'));
+
+        $this->get('/templates?scope='.$subsidiaryA)
+            ->assertOk()
+            ->assertSee('Subsidiary A template')
+            ->assertDontSee('Organization-only template')
+            ->assertDontSee('Subsidiary B template');
+        $this->get('/templates?scope=organization')
+            ->assertOk()
+            ->assertSee('Organization-only template')
+            ->assertDontSee('Subsidiary A template')
+            ->assertDontSee('Subsidiary B template');
+        $this->get('/templates?scope=all')
+            ->assertOk()
+            ->assertSee('All-scope template')
+            ->assertDontSee('Organization-only template');
+        $this->get('/letters/request?scope='.$subsidiaryA)
+            ->assertOk()
+            ->assertSee('Subsidiary A template')
+            ->assertDontSee('Organization-only template')
+            ->assertDontSee('Subsidiary B template');
+        $this->get('/letters/request?scope=all')
+            ->assertOk()
+            ->assertSee('All-scope template')
+            ->assertSee('All of Letter Test Organization')
+            ->assertDontSee('Organization-only template');
+
+        $this->get(route('letter-requests.create', $subsidiaryTemplate->getKey()))
+            ->assertOk()
+            ->assertSee('name="sub_organization_id"', false)
+            ->assertDontSee('value="organization"', false)
+            ->assertSee('value="'.$subsidiaryA.'" selected', false);
+        $this->get(route('letter-requests.create', $allScopeTemplateId))
+            ->assertOk()
+            ->assertSee('value="organization"', false)
+            ->assertSee('value="'.$subsidiaryA.'"', false)
+            ->assertSee('value="'.$subsidiaryB.'"', false);
+        $this->get(route('letter-requests.create', $organizationTemplateId))
+            ->assertOk()
+            ->assertSee('value="organization" selected', false)
+            ->assertDontSee('value="'.$subsidiaryA.'"', false)
+            ->assertDontSee('value="'.$subsidiaryB.'"', false);
+        $this->from(route('letter-requests.create', $subsidiaryTemplate->getKey()))
+            ->post(route('letter-requests.store', $subsidiaryTemplate->getKey()), [
+                'template_version_id' => $version->id,
+                'sub_organization_id' => $foreignSubsidiary,
+                'field_values' => ['recipient_name' => $recipientMembershipId],
+            ])
+            ->assertRedirect(route('letter-requests.create', $subsidiaryTemplate->getKey()))
+            ->assertSessionHasErrors('sub_organization_id');
+        $this->assertSame(0, DB::connection('letter')->table('generated_letters')->count());
+        $this->from(route('letter-requests.create', $organizationTemplateId))
+            ->post(route('letter-requests.store', $organizationTemplateId), [
+                'template_version_id' => $organizationVersionId,
+                'sub_organization_id' => $subsidiaryA,
+                'field_values' => ['recipient_name' => $recipientMembershipId],
+            ])
+            ->assertRedirect(route('letter-requests.create', $organizationTemplateId))
+            ->assertSessionHasErrors('sub_organization_id');
+        $this->assertSame(0, DB::connection('letter')->table('generated_letters')->count());
+        $this->post(route('letter-requests.store', $subsidiaryTemplate->getKey()), [
+            'template_version_id' => $version->id,
+            'sub_organization_id' => $subsidiaryA,
+            'field_values' => ['recipient_name' => $recipientMembershipId],
+        ])->assertRedirect();
+
+        $generatedLetter = DB::connection('letter')->table('generated_letters')
+            ->where('template_id', $subsidiaryTemplate->getKey())
+            ->firstOrFail();
+        $this->assertSame($subsidiaryA, $generatedLetter->sub_organization_id);
+        $this->get('/generated-letters?scope='.$subsidiaryA)
+            ->assertOk()
+            ->assertSee($recipient->getAttribute('name'))
+            ->assertSee('Subsidiary A')
+            ->assertDontSee('Subsidiary B template');
+        $this->get('/generated-letters?scope=organization')
+            ->assertOk()
+            ->assertDontSee($recipient->getAttribute('name'));
+        $this->get('/administration/activity?scope='.$subsidiaryA)
+            ->assertOk()
+            ->assertSee('Subsidiary A template')
+            ->assertSee($recipient->getAttribute('name'))
+            ->assertSee('Subsidiary A');
+        $this->get('/administration/activity?scope=organization')
+            ->assertOk()
+            ->assertDontSee($recipient->getAttribute('name'));
+
+        $this->get(route('templates.edit', $subsidiaryTemplate->getKey()))
+            ->assertOk()
+            ->assertSee('value="'.$subsidiaryA.'" selected', false);
+        $this->put(route('templates.update', $subsidiaryTemplate->getKey()), [
+            'title' => 'Subsidiary A template',
+            'scope' => $subsidiaryB,
+            'letter_type_id' => 'offer',
+            'fields_json' => json_encode(
+                json_decode($version->fields, true, 512, JSON_THROW_ON_ERROR),
+                JSON_THROW_ON_ERROR,
+            ),
+            'header_html' => $version->header_html,
+            'body_html' => $version->body_html,
+            'footer_html' => $version->footer_html,
+        ])->assertRedirect(route('templates.edit', $subsidiaryTemplate->getKey()));
+        $this->assertSame('sub_organization', $subsidiaryTemplate->fresh()->getAttribute('scope'));
+        $latestVersion = DB::connection('letter')->table('letter_template_versions')
+            ->where('template_id', $subsidiaryTemplate->getKey())
+            ->orderByDesc('version_no')
+            ->firstOrFail();
+        $this->assertSame($subsidiaryB, $latestVersion->sub_organization_id);
+        $this->assertSame($subsidiaryA, DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $version->id)
+            ->value('sub_organization_id'));
+
+        $this->assertDatabaseHas('letter_templates', [
+            'id' => $organizationTemplateId,
+            'sub_organization_id' => null,
+            'scope' => 'organization',
+        ], 'letter');
+    }
+
+    public function test_super_admin_can_toggle_system_maintenance_mode_and_retain_access(): void
+    {
+        $organizationId = $this->createOrganization();
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+
+        $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/maintenance')
+            ->assertOk()
+            ->assertSee('Organization maintenance mode')
+            ->assertSee('Enable maintenance mode');
+
+        $this->patch('/maintenance/system-mode', ['enabled' => true])
+            ->assertRedirectToRoute('maintenance.index')
+            ->assertSessionHas('status', 'Maintenance mode enabled.');
+
+        $this->assertDatabaseHas('letter_system_settings', [
+            'organization_id' => $organizationId,
+            'setting_key' => 'maintenance_mode',
+            'setting_value' => '1',
+            'updated_by_user_id' => $superAdmin->getAuthIdentifier(),
+        ], 'letter');
+        $this->assertDatabaseHas('maintenance_audits', [
+            'organization_id' => $organizationId,
+            'actor_user_id' => $superAdmin->getAuthIdentifier(),
+            'action' => 'letter.maintenance.mode.enabled',
+            'subject_type' => 'system',
+            'subject_id' => 'maintenance_mode',
+        ], 'letter');
+        $this->get('/')->assertOk()->assertSee('Welcome, '.$superAdmin->name);
+        $this->post('/logout')->assertRedirectToRoute('login');
+        $this->followingRedirects()
+            ->post('/login', [
+                'email' => $superAdmin->email,
+                'password' => 'password',
+            ])
+            ->assertOk()
+            ->assertSee('Welcome, '.$superAdmin->name);
+        $this->assertAuthenticatedAs($superAdmin);
+
+        $this->patch('/maintenance/system-mode', ['enabled' => false])
+            ->assertRedirectToRoute('maintenance.index')
+            ->assertSessionHas('status', 'Maintenance mode disabled.');
+
+        $this->assertDatabaseHas('letter_system_settings', [
+            'organization_id' => $organizationId,
+            'setting_key' => 'maintenance_mode',
+            'setting_value' => '0',
+        ], 'letter');
+        $this->assertDatabaseHas('maintenance_audits', [
+            'organization_id' => $organizationId,
+            'action' => 'letter.maintenance.mode.disabled',
+            'subject_id' => 'maintenance_mode',
+        ], 'letter');
+    }
+
+    public function test_members_can_sign_in_during_maintenance_but_only_see_the_maintenance_page(): void
+    {
+        $organizationId = $this->createOrganization();
+        $member = User::factory()->create([
+            'status' => 'active',
+            'password' => Hash::make('maintenance-password'),
+        ]);
+        $this->giveMembership($member, $organizationId);
+        DB::connection('letter')->table('letter_system_settings')->insert([
+            'organization_id' => $organizationId,
+            'setting_key' => 'maintenance_mode',
+            'setting_value' => '1',
+            'updated_by_user_id' => null,
+            'updated_at' => now(),
+        ]);
+
+        $this->get('/')->assertRedirectToRoute('login');
+
+        $this->followingRedirects()
+            ->post('/login', [
+                'email' => $member->email,
+                'password' => 'maintenance-password',
+            ])
+            ->assertOk()
+            ->assertSee('System under maintenance')
+            ->assertSee('this organization workspace is restricted to Super Admins');
+
+        $this->assertAuthenticatedAs($member);
+        $this->get('/templates')->assertRedirectToRoute('system.maintenance');
+        $this->get('/system-maintenance')
+            ->assertOk()
+            ->assertSee('Please check back soon.')
+            ->assertSee('Sign out');
+
+        $this->post('/logout')->assertRedirectToRoute('login');
+        $this->assertGuest();
+    }
+
+    public function test_templates_cannot_choose_inactive_catalog_items_but_can_display_existing_assignments(): void
+    {
+        $organizationId = $this->createOrganization();
+        $hr = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($hr, $organizationId, role: 'hr');
+        [$templateId] = $this->createPublishedTemplate($organizationId);
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->patch('/maintenance/types/offer/status', ['is_active' => false])
+            ->assertRedirectToRoute('maintenance.index');
+
+        $this->actingAs($hr)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/templates/'.$templateId.'/edit')
+            ->assertOk()
+            ->assertSee('Offer (Inactive)');
+
+        $this->from('/templates/create')
+            ->post('/templates', [
+                'title' => 'Must not use an inactive type',
+                'scope' => 'all',
+                'letter_type_id' => 'offer',
+                'fields_json' => '[]',
+                'body_html' => '<p>Draft content</p>',
+            ])
+            ->assertSessionHasErrors('letter_type_id');
+
+        $this->get('/templates/create')
+            ->assertOk()
+            ->assertSee('name="letter_type_id"', false)
+            ->assertDontSee('value="offer"', false);
+
+        $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationId]);
+        $this->patch('/maintenance/types/warning/status', ['is_active' => false])
+            ->assertRedirectToRoute('maintenance.index');
+        $this->get('/templates/create')
+            ->assertOk()
+            ->assertSee('No active letter types')
+            ->assertDontSee('name="letter_type_id"', false);
+
+        $displayType = app(LetterTypeCatalog::class)->findForDisplay($organizationId, 'offer');
+        $this->assertFalse((bool) $displayType->is_active);
+        $this->assertSame('Offer', $displayType->name);
+    }
+
     public function test_organization_settings_page_is_removed_and_organization_management_remains_super_admin_only(): void
     {
         $organizationId = $this->createOrganization();
@@ -1761,6 +2844,8 @@ class ExampleTest extends TestCase
             ->assertSee('Active recipient')
             ->assertSee('Offer template')
             ->assertSee('v1')
+            ->assertDontSee('<th>Category</th>', false)
+            ->assertDontSee('<th>Format</th>', false)
             ->assertSee('View')
             ->assertSee(route('generated-letters.preview', $letterId))
             ->assertDontSee('Other recipient')
@@ -1872,6 +2957,7 @@ class ExampleTest extends TestCase
         $this->from(route('templates.create'))
             ->post('/templates', [
                 'title' => 'Missing recipient field',
+                'scope' => 'all',
                 'letter_type_id' => 'offer',
                 'fields_json' => '[]',
             ])
@@ -1881,6 +2967,7 @@ class ExampleTest extends TestCase
         $this->post('/templates', [
             'title' => 'Offer of employment',
             'description' => 'Draft for new hires.',
+            'scope' => 'all',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => 'Onboarding',
@@ -2195,32 +3282,32 @@ class ExampleTest extends TestCase
 
         $schema = Schema::connection('letter');
         $schema->create('letter_type_categories', function (Blueprint $table): void {
-            $table->string('id', 40)->primary();
+            $table->char('organization_id', 26);
+            $table->string('id', 40);
             $table->string('name', 100);
             $table->unsignedSmallInteger('sort_order')->default(0);
+            $table->boolean('is_active')->default(true);
+            $table->primary(['organization_id', 'id']);
         });
         $schema->create('letter_types', function (Blueprint $table): void {
-            $table->string('id', 60)->primary();
+            $table->char('organization_id', 26);
+            $table->string('id', 60);
             $table->string('category_id', 40);
             $table->string('name', 160);
             $table->unsignedSmallInteger('sort_order')->default(0);
-            $table->index(['category_id', 'sort_order']);
-            $table->foreign('category_id')
-                ->references('id')
+            $table->boolean('is_active')->default(true);
+            $table->primary(['organization_id', 'id']);
+            $table->index(['organization_id', 'category_id', 'sort_order']);
+            $table->foreign(['organization_id', 'category_id'])
+                ->references(['organization_id', 'id'])
                 ->on('letter_type_categories')
                 ->cascadeOnDelete();
         });
-        DB::connection('letter')->table('letter_type_categories')->insert([
-            ['id' => 'recruitment-onboarding', 'name' => 'Recruitment & onboarding', 'sort_order' => 1],
-            ['id' => 'conduct-performance', 'name' => 'Conduct & performance', 'sort_order' => 2],
-        ]);
-        DB::connection('letter')->table('letter_types')->insert([
-            ['id' => 'offer', 'category_id' => 'recruitment-onboarding', 'name' => 'Offer', 'sort_order' => 1],
-            ['id' => 'warning', 'category_id' => 'conduct-performance', 'name' => 'Warning', 'sort_order' => 2],
-        ]);
         $schema->create('letter_templates', function (Blueprint $table): void {
             $table->char('id', 26)->primary();
             $table->char('organization_id', 26);
+            $table->char('sub_organization_id', 26)->nullable();
+            $table->string('scope', 24)->default('all');
             $table->string('title', 200);
             $table->text('description')->nullable();
             $table->string('category', 32);
@@ -2234,15 +3321,16 @@ class ExampleTest extends TestCase
             $table->index(['organization_id', 'status', 'updated_at']);
             $table->index(['organization_id', 'category', 'status']);
             $table->index(['organization_id', 'letter_type_id', 'status'], 'letter_templates_org_type_status_index');
-            $table->foreign('letter_type_id')
-                ->references('id')
+            $table->foreign(['organization_id', 'letter_type_id'])
+                ->references(['organization_id', 'id'])
                 ->on('letter_types')
-                ->nullOnDelete();
+                ->restrictOnDelete();
         });
 
         $schema->create('letter_template_versions', function (Blueprint $table): void {
             $table->char('id', 26)->primary();
             $table->char('organization_id', 26);
+            $table->char('sub_organization_id', 26)->nullable();
             $table->char('template_id', 26);
             $table->unsignedInteger('version_no');
             $table->string('status', 20)->default('draft');
@@ -2277,6 +3365,7 @@ class ExampleTest extends TestCase
         $schema->create('generated_letters', function (Blueprint $table): void {
             $table->char('id', 26)->primary();
             $table->char('organization_id', 26);
+            $table->char('sub_organization_id', 26)->nullable();
             $table->char('request_id', 26)->nullable();
             $table->char('template_id', 26);
             $table->char('template_version_id', 26);
@@ -2336,6 +3425,7 @@ class ExampleTest extends TestCase
         $schema->create('audit_logs', function (Blueprint $table): void {
             $table->char('id', 26)->primary();
             $table->char('organization_id', 26);
+            $table->char('sub_organization_id', 26)->nullable();
             $table->char('actor_user_id', 26)->nullable();
             $table->string('action', 100);
             $table->string('subject_type', 100)->nullable();
@@ -2343,6 +3433,27 @@ class ExampleTest extends TestCase
             $table->json('changes')->nullable();
             $table->string('ip_address', 45)->nullable();
             $table->timestamp('created_at');
+        });
+
+        $schema->create('maintenance_audits', function (Blueprint $table): void {
+            $table->char('id', 26)->primary();
+            $table->char('organization_id', 26)->nullable();
+            $table->char('actor_user_id', 26)->nullable();
+            $table->string('action', 100);
+            $table->string('subject_type', 100);
+            $table->string('subject_id', 60);
+            $table->json('changes');
+            $table->string('ip_address', 45)->nullable();
+            $table->timestamp('created_at');
+        });
+
+        $schema->create('letter_system_settings', function (Blueprint $table): void {
+            $table->char('organization_id', 26);
+            $table->string('setting_key', 100);
+            $table->string('setting_value', 255);
+            $table->char('updated_by_user_id', 26)->nullable();
+            $table->timestamp('updated_at')->nullable();
+            $table->primary(['organization_id', 'setting_key']);
         });
 
         $schema->create('letter_member_permission_overrides', function (Blueprint $table): void {
@@ -2436,6 +3547,7 @@ class ExampleTest extends TestCase
             $table->boolean('is_executive')->default(false);
             $table->string('gender', 10)->nullable();
             $table->string('marital_status', 20)->nullable();
+            $table->date('last_working_date')->nullable();
             $table->string('identification_type', 20)->nullable();
             $table->string('identification_number', 100)->nullable();
             $table->text('home_address')->nullable();
@@ -2491,8 +3603,64 @@ class ExampleTest extends TestCase
             'created_at' => $now,
             'updated_at' => $now,
         ]);
+        $this->seedLetterCatalogForOrganization($id);
 
         return $id;
+    }
+
+    private function createSubOrganization(string $organizationId, string $name): string
+    {
+        $id = (string) Str::ulid();
+        $now = now();
+
+        DB::connection('core')->table('sub_organizations')->insert([
+            'id' => $id,
+            'organization_id' => $organizationId,
+            'name' => $name,
+            'slug' => Str::slug($name),
+            'status' => 'active',
+            'plan' => 'outsourcing',
+            'default_locale' => 'en',
+            'require_2fa_for_admin_hr' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return $id;
+    }
+
+    private function seedLetterCatalogForOrganization(string $organizationId): void
+    {
+        DB::connection('letter')->table('letter_type_categories')->insert([
+            [
+                'organization_id' => $organizationId,
+                'id' => 'recruitment-onboarding',
+                'name' => 'Recruitment & onboarding',
+                'sort_order' => 1,
+            ],
+            [
+                'organization_id' => $organizationId,
+                'id' => 'conduct-performance',
+                'name' => 'Conduct & performance',
+                'sort_order' => 2,
+            ],
+        ]);
+        DB::connection('letter')->table('letter_types')->insert([
+            [
+                'organization_id' => $organizationId,
+                'id' => 'offer',
+                'category_id' => 'recruitment-onboarding',
+                'name' => 'Offer',
+                'sort_order' => 1,
+            ],
+            [
+                'organization_id' => $organizationId,
+                'id' => 'warning',
+                'category_id' => 'conduct-performance',
+                'name' => 'Warning',
+                'sort_order' => 2,
+            ],
+        ]);
     }
 
     private function giveMembership(User $user, string $organizationId, string $status = 'active', string $role = 'employee'): void

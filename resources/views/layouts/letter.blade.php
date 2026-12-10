@@ -8,6 +8,8 @@
         $letterStrings = [
             'Hide sidebar' => __('Hide sidebar'),
             'Show sidebar' => __('Show sidebar'),
+            'Show filters' => __('Show filters'),
+            'Hide filters' => __('Hide filters'),
             'Show password' => __('Show password'),
             'Hide password' => __('Hide password'),
             'Show' => __('Show'),
@@ -26,6 +28,21 @@
             'Insert field…' => __('Insert field…'),
             'Field label' => __('Field label'),
             'Placeholder key' => __('Placeholder key'),
+            'Employee number' => __('Employee number'),
+            'Job title' => __('Job title'),
+            'Department' => __('Department'),
+            'Probation end date' => __('Probation end date'),
+            'Join date' => __('Join date'),
+            'Gender' => __('Gender'),
+            'Marital status' => __('Marital status'),
+            'Home address' => __('Home address'),
+            'Last working date' => __('Last working date'),
+            'Phone number' => __('Phone number'),
+            'Identification number' => __('Identification number'),
+            'Tel' => __('Telephone'),
+            'Choose a member data field' => __('Choose a member data field'),
+            'Add member field' => __('Add member field'),
+            'Unable to load recipient details. Please try again.' => __('Unable to load recipient details. Please try again.'),
             'Start with a lowercase letter; use lowercase letters, numbers, and underscores.' => __('Start with a lowercase letter; use lowercase letters, numbers, and underscores.'),
             'Input type' => __('Input type'),
             'Required' => __('Required'),
@@ -94,14 +111,15 @@
                 'label' => __('SYAZNA'),
                 'items' => [
                     ['label' => __('Organizations'), 'route' => 'syazna.organizations.index', 'match' => 'syazna.organizations.*', 'icon' => 'building', 'permission' => 'letter.organization.settings.manage'],
-                    ['label' => __('My account'), 'route' => 'account', 'match' => 'account', 'icon' => 'user'],
+                    ['label' => __('Maintenance'), 'route' => 'maintenance.index', 'match' => 'maintenance.*', 'icon' => 'settings', 'permission' => 'letter.system.maintenance'],
                     ['label' => __('Help & support'), 'route' => 'help', 'match' => 'help', 'icon' => 'help'],
                 ],
             ],
         ];
         $activeNavigationItem = collect($navigationGroups)
             ->flatMap(fn ($group) => $group['items'])
-            ->first(fn ($item) => request()->routeIs($item['match']));
+            ->first(fn ($item) => request()->routeIs($item['match']))
+            ?? (request()->routeIs('account') ? ['label' => __('My account')] : null);
     @endphp
 
     <div class="dashboard-layout">
@@ -164,6 +182,7 @@
                                             @case('users') <svg viewBox="0 0 24 24" fill="none"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20m15-8a3 3 0 1 0-1.2-5.75M21 20v-1.5a4 4 0 0 0-2.8-3.82M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg> @break
                                             @case('shield') <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg> @break
                                             @case('activity') <svg viewBox="0 0 24 24" fill="none"><path d="M4 12h3l2.2-6 4.1 12 2.2-6H20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg> @break
+                                            @case('settings') <svg viewBox="0 0 24 24" fill="none"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" stroke="currentColor" stroke-width="1.6"/><path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3h-.2a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg> @break
                                             @case('building') <svg viewBox="0 0 24 24" fill="none"><path d="M4 20V5l8-2 8 2v15M2 20h20M8 8h1m6 0h1M8 12h1m6 0h1m-6 8v-4h4v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg> @break
                                             @case('user') <svg viewBox="0 0 24 24" fill="none"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7 8a7 7 0 0 0-14 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg> @break
                                             @default <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1.1 1-1.7 1.5-1.7 2.7M12 17v.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -184,7 +203,11 @@
                         <small>{{ auth()->user()->email }}</small>
                         <span>{{ $userRole }}</span>
                     </div>
-                    <a class="sidebar-settings-link" href="{{ route('account') }}">{{ __('Profile') }}</a>
+                    <a
+                        class="sidebar-settings-link {{ request()->routeIs('account') ? 'is-current' : '' }}"
+                        href="{{ route('account') }}"
+                        @if (request()->routeIs('account')) aria-current="page" @endif
+                    >{{ __('My account') }}</a>
 
                     <div class="sidebar-settings-row">
                         <span>{{ __('Language') }}</span>
@@ -282,8 +305,25 @@
             </header>
 
             <div class="dashboard-content">
-                @if (session('status'))
-                    <p class="success-alert" role="status">{{ session('status') }}</p>
+                @if (session('status') || session('error'))
+                    <div class="toast-region" aria-label="{{ __('Notifications') }}">
+                        @if (session('status'))
+                            <div class="app-toast app-toast--success" role="status" aria-live="polite" aria-atomic="true" data-toast>
+                                <p class="app-toast-message">{{ session('status') }}</p>
+                                <button class="toast-dismiss" type="button" data-toast-dismiss aria-label="{{ __('Dismiss notification') }}">
+                                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                                </button>
+                            </div>
+                        @endif
+                        @if (session('error'))
+                            <div class="app-toast app-toast--error" role="alert" aria-live="assertive" aria-atomic="true" data-toast>
+                                <p class="app-toast-message">{{ session('error') }}</p>
+                                <button class="toast-dismiss" type="button" data-toast-dismiss aria-label="{{ __('Dismiss notification') }}">
+                                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                                </button>
+                            </div>
+                        @endif
+                    </div>
                 @endif
                 @yield('content')
             </div>
@@ -299,17 +339,10 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 3.75h7.5L19 8.3v11.95H7a2 2 0 0 1-2-2V5.75a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 4v5h5M9 13h6m-6 3.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>{{ __('Templates') }}</span>
         </a>
-        @if (auth()->user()->can('letter.templates.manage'))
-            <a class="mobile-bottom-action" href="{{ route('templates.create') }}" aria-label="{{ __('Create a template') }}">
-                <span aria-hidden="true">+</span>
-                <small>{{ __('New') }}</small>
-            </a>
-        @else
-            <a class="mobile-bottom-item {{ request()->routeIs('account') ? 'is-current' : '' }}" href="{{ route('account') }}" @if (request()->routeIs('account')) aria-current="page" @endif>
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7 8a7 7 0 0 0-14 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-                <span>{{ __('Account') }}</span>
-            </a>
-        @endif
+        <a class="mobile-bottom-action" href="{{ route('letter-requests.index') }}" aria-label="{{ __('Create a letter') }}">
+            <span aria-hidden="true">+</span>
+            <small>{{ __('New') }}</small>
+        </a>
         @if (auth()->user()->can('letter.generated-letters.view'))
             <a class="mobile-bottom-item {{ request()->routeIs('generated-letters.*') ? 'is-current' : '' }}" href="{{ route('generated-letters.index') }}" @if (request()->routeIs('generated-letters.*')) aria-current="page" @endif>
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4h12v16H6zM9 8h6m-6 4h6m-6 4h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
