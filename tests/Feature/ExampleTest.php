@@ -626,7 +626,6 @@ class ExampleTest extends TestCase
             ->assertOk()
             ->assertSee('data-template-builder', false)
             ->assertSee('data-member-data-field-select', false)
-            ->assertSee('data-add-member-data-field', false)
             ->assertSee('value="employee_no"', false)
             ->assertSee('Last working date')
             ->assertSee('data-template-tab="header"', false)
@@ -1876,7 +1875,7 @@ class ExampleTest extends TestCase
             ->assertSee('data-organization-switcher', false)
             ->assertSee('organization-switcher--sidebar', false)
             ->assertSee('organization-switcher--mobile', false)
-            ->assertSee('name="redirect" value="/"', false)
+            ->assertDontSee('name="redirect"', false)
             ->assertSee('type="module"', false);
 
         $this->post('/organizations/switch', ['organization_id' => $secondOrganizationId])
@@ -1887,15 +1886,15 @@ class ExampleTest extends TestCase
             'organization_id' => $firstOrganizationId,
             'redirect' => '/administration/access?tab=overview',
         ])
-            ->assertRedirect('/administration/access?tab=overview')
+            ->assertRedirect('/')
             ->assertSessionHas('letter.organization_id', $firstOrganizationId);
 
         $this->post('/organizations/switch', [
             'organization_id' => $secondOrganizationId,
             'redirect' => 'https://example.com',
         ])
-            ->assertSessionHasErrors('redirect')
-            ->assertSessionHas('letter.organization_id', $firstOrganizationId);
+            ->assertRedirect('/')
+            ->assertSessionHas('letter.organization_id', $secondOrganizationId);
     }
 
     public function test_a_super_admin_can_sign_in_to_an_active_organization_without_membership(): void

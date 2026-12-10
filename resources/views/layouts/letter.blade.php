@@ -41,7 +41,6 @@
             'Identification number' => __('Identification number'),
             'Tel' => __('Telephone'),
             'Choose a member data field' => __('Choose a member data field'),
-            'Add member field' => __('Add member field'),
             'Unable to load recipient details. Please try again.' => __('Unable to load recipient details. Please try again.'),
             'Start with a lowercase letter; use lowercase letters, numbers, and underscores.' => __('Start with a lowercase letter; use lowercase letters, numbers, and underscores.'),
             'Input type' => __('Input type'),

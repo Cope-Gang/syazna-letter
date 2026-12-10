@@ -69,7 +69,6 @@
                 >
                     @csrf
                     <input type="hidden" name="organization_id" value="{{ $organization['id'] }}">
-                    <input type="hidden" name="redirect" value="{{ request()->getRequestUri() }}">
                     <button
                         class="organization-switcher-option {{ $isCurrentOrganization ? 'is-current' : '' }}"
                         type="submit"

@@ -36,6 +36,13 @@ Run tests with:
 php artisan test
 ```
 
+## Front-end asset deployment
+
+Run `npm ci` and `npm run build` before deploying changes to JavaScript, CSS, or
+Blade controls. Deploy `public/build/manifest.json` and its matching hashed
+assets together, or build them during deployment; otherwise updated markup can
+be served with stale JavaScript.
+
 ## Sign-in
 
 Users sign in directly to Letter with their Syazna email and password. Letter

@@ -4590,10 +4590,7 @@ a.metric-card:hover {
 }
 
 .template-member-field-add {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.5rem;
+    max-width: 24rem;
 }
 
 .template-member-field-add .form-input {
@@ -5103,10 +5100,6 @@ html[data-theme="dark"] .template-save-progress::-webkit-progress-bar {
 
     .template-builder-tabs {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .template-member-field-add {
-        grid-template-columns: minmax(0, 1fr);
     }
 
     .template-letterhead-controls,

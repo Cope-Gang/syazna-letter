@@ -1675,7 +1675,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
     });
 
-    form.querySelector('[data-add-member-data-field]')?.addEventListener('click', () => {
+    form.querySelector('[data-member-data-field-select]')?.addEventListener('change', () => {
         const memberFieldSelect = form.querySelector('[data-member-data-field-select]');
         if (!(memberFieldSelect instanceof HTMLSelectElement)) {
             return;

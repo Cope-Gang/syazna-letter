@@ -123,7 +123,6 @@
                             <option value="{{ $key }}">{{ __($label) }}</option>
                         @endforeach
                     </select>
-                    <button class="secondary-button" type="button" data-add-member-data-field>{{ __('Add member field') }}</button>
                 </div>
                 <div class="template-field-list-heading" aria-hidden="true">
                     <span class="template-field-label-heading">{{ __('Field label') }}</span>
