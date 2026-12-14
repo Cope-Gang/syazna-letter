@@ -288,6 +288,9 @@ class ExampleTest extends TestCase
                 'gender' => 'female',
                 'marital_status' => 'married',
                 'home_address' => '12 Main Street',
+                'address_line_1' => '12 Main Street',
+                'address_line_2' => 'Taman Example',
+                'address_line_3' => '',
                 'last_working_date' => '2026-03-31',
                 'phone_number' => '0123456789',
                 'identification_number' => 'ID-104',
@@ -305,6 +308,9 @@ class ExampleTest extends TestCase
             ['key' => 'gender', 'label' => 'Gender', 'type' => 'text', 'required' => false],
             ['key' => 'marital_status', 'label' => 'Marital status', 'type' => 'text', 'required' => false],
             ['key' => 'home_address', 'label' => 'Home address', 'type' => 'textarea', 'required' => false],
+            ['key' => 'address_line_1', 'label' => 'Address line 1', 'type' => 'text', 'required' => false],
+            ['key' => 'address_line_2', 'label' => 'Address line 2', 'type' => 'text', 'required' => false],
+            ['key' => 'address_line_3', 'label' => 'Address line 3', 'type' => 'text', 'required' => true],
             ['key' => 'last_working_date', 'label' => 'Last working date', 'type' => 'date', 'required' => false],
             ['key' => 'phone_number', 'label' => 'Phone number', 'type' => 'text', 'required' => false],
             ['key' => 'ic_number', 'label' => 'IC Number', 'type' => 'text', 'required' => false],
@@ -314,7 +320,7 @@ class ExampleTest extends TestCase
             ->where('id', $versionId)
             ->update([
                 'fields' => json_encode($fields, JSON_THROW_ON_ERROR),
-                'body_html' => '<p>{{recipient_name}} · {{staff_id}} · {{employee_no}} · {{job_title}} · {{probation_end_date}} · {{join_date}} · {{gender}} · {{marital_status}} · {{home_address}} · {{last_working_date}} · {{phone_number}} · {{ic_number}} · {{identification_number}}</p>',
+                'body_html' => '<p>{{recipient_name}} · {{staff_id}} · {{employee_no}} · {{job_title}} · {{probation_end_date}} · {{join_date}} · {{gender}} · {{marital_status}} · {{home_address}} · {{address_line_1}} · {{address_line_2}} · {{address_line_3}} · {{last_working_date}} · {{phone_number}} · {{ic_number}} · {{identification_number}}</p>',
             ]);
 
         $this->actingAs($requester)->withSession(['letter.organization_id' => $organizationId]);
@@ -329,6 +335,10 @@ class ExampleTest extends TestCase
             ->assertSee('data-member-data-field="ic_number"', false)
             ->assertDontSee('readonly required data-member-data-field="ic_number"', false)
             ->assertSee('id="field-home_address"', false)
+            ->assertSee('data-member-data-field="address_line_1"', false)
+            ->assertSee('data-member-data-field="address_line_2"', false)
+            ->assertSee('data-member-data-field="address_line_3"', false)
+            ->assertDontSee('readonly required data-member-data-field="address_line_3"', false)
             ->assertDontSee('id="field-department"', false);
 
         $response = $this->getJson(route('letter-requests.recipient-data', $templateId).'?'.http_build_query([
@@ -345,6 +355,9 @@ class ExampleTest extends TestCase
                 'gender' => 'Female',
                 'marital_status' => 'Married',
                 'home_address' => '12 Main Street',
+                'address_line_1' => '12 Main Street',
+                'address_line_2' => 'Taman Example',
+                'address_line_3' => '',
                 'last_working_date' => '2026-03-31',
                 'phone_number' => '0123456789',
                 'ic_number' => 'ID-104',
@@ -368,6 +381,7 @@ class ExampleTest extends TestCase
                 'staff_id' => 'FORGED',
                 'ic_number' => 'FORGED',
                 'employee_no' => 'FORGED',
+                'address_line_1' => 'FORGED',
                 'last_working_date' => '2000-01-01',
             ],
         ]);
@@ -380,6 +394,9 @@ class ExampleTest extends TestCase
         $this->assertSame('EMP-104', $fieldValues['staff_id']);
         $this->assertSame('ID-104', $fieldValues['ic_number']);
         $this->assertSame('2026-03-31', $fieldValues['last_working_date']);
+        $this->assertSame('12 Main Street', $fieldValues['address_line_1']);
+        $this->assertSame('Taman Example', $fieldValues['address_line_2']);
+        $this->assertSame('', $fieldValues['address_line_3']);
         $this->assertArrayNotHasKey('department', $fieldValues);
 
         $recipientWithoutStaffId = User::factory()->create(['status' => 'active']);
@@ -724,6 +741,9 @@ class ExampleTest extends TestCase
             ->assertSee('data-request-field-options', false)
             ->assertSee('aria-label="Choose a field to insert or add"', false)
             ->assertSee('value="employee_no"', false)
+            ->assertSee('Address line 1')
+            ->assertSee('Address line 2')
+            ->assertSee('Address line 3')
             ->assertSee('Last working date')
             ->assertSee('data-template-tab="header"', false)
             ->assertSee('data-template-tab="footer"', false)
@@ -1352,6 +1372,9 @@ class ExampleTest extends TestCase
             ->where('user_id', $account->id)
             ->where('organization_id', $organizationId)
             ->first();
+        DB::connection('core')->table('memberships')
+            ->where('id', $membership->id)
+            ->update(['home_address' => 'Shared Legacy Address']);
         $this->actingAs($hr)->withSession(['letter.organization_id' => $organizationId]);
 
         $this->put('/administration/members/'.$membership->id, [
@@ -1371,7 +1394,9 @@ class ExampleTest extends TestCase
             'marital_status' => 'married',
             'identification_type' => 'ic',
             'identification_number' => 'PRIVATE-ID-LETTER',
-            'home_address' => 'Private Letter Address',
+            'home_address' => 'Ignored Legacy Address Update',
+            'address_line_1' => 'Private Letter Address',
+            'address_line_2' => 'First new address line',
             'phone_number' => '0123456789',
         ])->assertRedirectToRoute('admin.members');
 
@@ -1396,7 +1421,10 @@ class ExampleTest extends TestCase
             'marital_status' => 'married',
             'identification_type' => 'ic',
             'identification_number' => 'PRIVATE-ID-LETTER',
-            'home_address' => 'Private Letter Address',
+            'home_address' => 'Shared Legacy Address',
+            'address_line_1' => 'Private Letter Address',
+            'address_line_2' => 'First new address line',
+            'address_line_3' => null,
             'phone_number' => '0123456789',
         ], 'core');
 
@@ -1416,9 +1444,18 @@ class ExampleTest extends TestCase
             'marital_status' => 'single',
             'identification_type' => 'passport',
             'identification_number' => 'PRIVATE-PASSPORT-LETTER',
-            'home_address' => 'Updated Private Address',
+            'home_address' => 'Ignored Legacy Address Update',
+            'address_line_1' => 'Updated Private Address',
+            'address_line_2' => '',
+            'address_line_3' => '',
             'phone_number' => '0198765432',
         ];
+
+        $this->put('/administration/members/'.$membership->id, array_merge($updatePayload, [
+            'status' => 'active',
+            'address_line_1' => '',
+            'address_line_2' => 'Address without line one',
+        ]))->assertSessionHasErrors('address_line_1');
 
         $this->put('/administration/members/'.$membership->id, $updatePayload + [
             'status' => 'active',
@@ -1450,15 +1487,33 @@ class ExampleTest extends TestCase
             'marital_status' => 'single',
             'identification_type' => 'passport',
             'identification_number' => 'PRIVATE-PASSPORT-LETTER',
-            'home_address' => 'Updated Private Address',
+            'home_address' => 'Shared Legacy Address',
+            'address_line_1' => 'Updated Private Address',
+            'address_line_2' => null,
+            'address_line_3' => null,
             'phone_number' => '0198765432',
+        ], 'core');
+
+        $updateWithoutAddressLines = $updatePayload + ['status' => 'active'];
+        unset(
+            $updateWithoutAddressLines['address_line_1'],
+            $updateWithoutAddressLines['address_line_2'],
+            $updateWithoutAddressLines['address_line_3'],
+        );
+        $this->put('/administration/members/'.$membership->id, $updateWithoutAddressLines)
+            ->assertRedirectToRoute('admin.members');
+        $this->assertDatabaseHas('memberships', [
+            'id' => $membership->id,
+            'address_line_1' => 'Updated Private Address',
         ], 'core');
 
         $this->get('/administration/members?drawer=edit&membership='.$membership->id)
             ->assertOk()
             ->assertSee('data-open="true"', false)
             ->assertSee('Final Core Name')
-            ->assertSee('PRIVATE-PASSPORT-LETTER');
+            ->assertSee('PRIVATE-PASSPORT-LETTER')
+            ->assertSee('readonly aria-readonly="true"', false)
+            ->assertSee('value="Updated Private Address"', false);
 
         $auditPayloads = DB::connection('letter')->table('audit_logs')->pluck('changes')->implode(' ');
         $this->assertStringNotContainsString('PRIVATE-ID-LETTER', $auditPayloads);
@@ -1685,6 +1740,8 @@ class ExampleTest extends TestCase
                 'status' => 'active',
                 'gender' => 'female',
                 'phone_number' => '0123456789',
+                'address_line_1' => 'New Member Address',
+                'address_line_2' => 'New Member Address Line 2',
                 'employee_no' => 'EMP-100',
                 'sub_organization_id' => $subsidiaryId,
                 'join_date' => $joinDate,
@@ -1704,6 +1761,9 @@ class ExampleTest extends TestCase
             'employee_no' => 'EMP-100',
             'sub_organization_id' => $subsidiaryId,
             'join_date' => $joinDate,
+            'address_line_1' => 'New Member Address',
+            'address_line_2' => 'New Member Address Line 2',
+            'address_line_3' => null,
         ], 'core');
         $this->get('/administration/members')
             ->assertOk()
@@ -3652,6 +3712,9 @@ class ExampleTest extends TestCase
             $table->string('identification_type', 20)->nullable();
             $table->string('identification_number', 100)->nullable();
             $table->text('home_address')->nullable();
+            $table->string('address_line_1', 255)->nullable();
+            $table->string('address_line_2', 255)->nullable();
+            $table->string('address_line_3', 255)->nullable();
             $table->string('phone_number', 30)->nullable();
             $table->string('status')->default('active');
             $table->timestamps();

@@ -94,6 +94,9 @@
         'gender' => 'Gender',
         'marital_status' => 'Marital status',
         'home_address' => 'Home address',
+        'address_line_1' => 'Address line 1',
+        'address_line_2' => 'Address line 2',
+        'address_line_3' => 'Address line 3',
         'last_working_date' => 'Last working date',
         'phone_number' => 'Phone number',
         'identification_number' => 'Identification number',
@@ -134,7 +137,7 @@
                 </div>
                 <div class="template-field-list" data-template-field-list></div>
                 <p class="form-hint">{{ __('Add only the details the requester needs to provide. Use unique lowercase keys.') }}</p>
-                <p class="form-hint">{{ __('Member data fields are filled from the selected recipient and required when used in the letter.') }}</p>
+                <p class="form-hint">{{ __('Member data fields are filled from the selected recipient. Address lines may be blank.') }}</p>
                 <p class="form-hint">{{ __('Recipient name is required and is used as the display name for generated letters.') }}</p>
                 <textarea id="template-builder-fields-json" name="fields_json" hidden>{{ $fieldsJson }}</textarea>
             </section>

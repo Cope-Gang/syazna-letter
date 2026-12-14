@@ -70,12 +70,19 @@ global super administrators can manage organizations, change organization
 names/industries, or switch the managed organization.
 
 Template authors can add member data fields for employee number, job title,
-department, probation end date, join date, gender, marital status, home address,
-last working date, phone number, and identification number. The letter form
-shows only fields used as placeholders, loads their saved values from the
-selected recipient, and keeps those values read-only. A used member data field
-is required; date fields use date inputs, phone numbers use telephone inputs,
-and home addresses use a multiline field.
+department, probation end date, join date, gender, marital status, the legacy
+home address, three separate address lines, last working date, phone number,
+and identification number. The letter form shows only fields used as
+placeholders, loads their saved values from the selected recipient, and keeps
+those values read-only. Address-line fields may be blank; date fields use date
+inputs and phone numbers use telephone inputs.
+
+The Letter member editor keeps the shared legacy `home_address` visible but
+read-only and edits `address_line_1`, `address_line_2`, and `address_line_3`.
+These new columns belong to the shared Core membership schema and must be
+migrated there before deploying Letter code that reads or writes them. The old
+column is not removed or overwritten, so other Syazna systems can continue
+using it during migration.
 
 ## System maintenance
 

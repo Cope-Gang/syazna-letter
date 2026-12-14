@@ -32,9 +32,18 @@ final class LetterTemplateContent
         'gender' => 'text',
         'marital_status' => 'text',
         'home_address' => 'textarea',
+        'address_line_1' => 'text',
+        'address_line_2' => 'text',
+        'address_line_3' => 'text',
         'last_working_date' => 'date',
         'phone_number' => 'tel',
         'identification_number' => 'text',
+    ];
+
+    private const OPTIONAL_MEMBER_DATA_FIELDS = [
+        'address_line_1',
+        'address_line_2',
+        'address_line_3',
     ];
 
     private const MEMBER_DATA_FIELD_ALIASES = [
@@ -107,11 +116,14 @@ final class LetterTemplateContent
             $keys[$field['key']] = true;
             $memberDataSourceKey = self::MEMBER_DATA_FIELD_ALIASES[$field['key']] ?? $field['key'];
             $memberDataType = self::MEMBER_DATA_FIELD_TYPES[$memberDataSourceKey] ?? null;
+            $optionalMemberDataField = \in_array($field['key'], self::OPTIONAL_MEMBER_DATA_FIELDS, true);
             $normalized[] = [
                 'key' => $field['key'],
                 'label' => trim($field['label']),
                 'type' => $memberDataType ?? $field['type'],
-                'required' => isset(self::MEMBER_DATA_FIELD_TYPES[$field['key']]) || $field['required'],
+                'required' => $optionalMemberDataField
+                    ? false
+                    : isset(self::MEMBER_DATA_FIELD_TYPES[$field['key']]) || $field['required'],
             ];
         }
 

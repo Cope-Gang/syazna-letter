@@ -89,6 +89,9 @@ class MemberManagementController extends Controller
                 'memberships.identification_type',
                 'memberships.identification_number',
                 'memberships.home_address',
+                'memberships.address_line_1',
+                'memberships.address_line_2',
+                'memberships.address_line_3',
                 'memberships.phone_number',
                 'users.name as user_name',
             ]);
@@ -102,6 +105,11 @@ class MemberManagementController extends Controller
         $validated = $request->validate($this->memberRules($request, $identity, $membership));
 
         $membershipData = $this->membershipData($validated);
+        foreach (['address_line_1', 'address_line_2', 'address_line_3'] as $addressField) {
+            if (! $request->exists($addressField)) {
+                $membershipData[$addressField] = $existing->{$addressField};
+            }
+        }
         $now = now();
         $core->transaction(function () use ($core, $membership, $organizationId, $existing, $membershipData, $validated, $now): void {
             $core->table('memberships')
@@ -279,7 +287,9 @@ class MemberManagementController extends Controller
             'marital_status' => ['nullable', 'in:single,married,divorced,widowed'],
             'identification_type' => ['nullable', 'required_with:identification_number', 'in:ic,passport'],
             'identification_number' => ['nullable', 'required_with:identification_type', 'string', 'max:100'],
-            'home_address' => ['nullable', 'string', 'max:2000'],
+            'address_line_1' => ['nullable', 'required_with:address_line_2,address_line_3', 'string', 'max:255'],
+            'address_line_2' => ['nullable', 'string', 'max:255'],
+            'address_line_3' => ['nullable', 'string', 'max:255'],
             'phone_number' => ['nullable', 'string', 'max:30'],
         ];
     }
@@ -307,7 +317,9 @@ class MemberManagementController extends Controller
             'marital_status' => $validated['marital_status'] ?? null,
             'identification_type' => $validated['identification_type'] ?? null,
             'identification_number' => $validated['identification_number'] ?? null,
-            'home_address' => $validated['home_address'] ?? null,
+            'address_line_1' => $validated['address_line_1'] ?? null,
+            'address_line_2' => $validated['address_line_2'] ?? null,
+            'address_line_3' => $validated['address_line_3'] ?? null,
             'phone_number' => $validated['phone_number'] ?? null,
         ];
     }
@@ -370,13 +382,16 @@ class MemberManagementController extends Controller
             'marital_status',
             'identification_type',
             'identification_number',
-            'home_address',
+            'address_line_1',
+            'address_line_2',
+            'address_line_3',
             'phone_number',
         ];
 
         return array_values(array_filter(
             $personalFields,
-            fn (string $field): bool => ($existing->{$field} ?? null) !== ($validated[$field] ?? null)
+            fn (string $field): bool => array_key_exists($field, $validated)
+                && ($existing->{$field} ?? null) !== ($validated[$field] ?? null)
         ));
     }
 

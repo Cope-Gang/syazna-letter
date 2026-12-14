@@ -19,6 +19,9 @@ const memberDataFields = [
     { key: 'gender', label: 'Gender', type: 'text' },
     { key: 'marital_status', label: 'Marital status', type: 'text' },
     { key: 'home_address', label: 'Home address', type: 'textarea' },
+    { key: 'address_line_1', label: 'Address line 1', type: 'text', required: false },
+    { key: 'address_line_2', label: 'Address line 2', type: 'text', required: false },
+    { key: 'address_line_3', label: 'Address line 3', type: 'text', required: false },
     { key: 'last_working_date', label: 'Last working date', type: 'date' },
     { key: 'phone_number', label: 'Phone number', type: 'tel' },
     { key: 'identification_number', label: 'Identification number', type: 'text' },
@@ -195,7 +198,7 @@ const parseTemplateFields = (json) => {
                 key,
                 label: String(value.label ?? ''),
                 type: memberDataField?.type ?? (fieldTypes.includes(value.type) ? value.type : 'text'),
-                required: memberDataField !== undefined || value.required === true,
+                required: memberDataField ? memberDataField.required !== false : value.required === true,
             };
         });
     } catch (error) {
@@ -878,7 +881,12 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         const isRecipientNameField = field.key === 'recipient_name';
         const memberDataField = memberDataFieldByKey.get(field.key);
         const resolvedField = memberDataField
-            ? { ...field, label: field.label || letterText(memberDataField.label), type: memberDataField.type, required: true }
+            ? {
+                ...field,
+                label: field.label || letterText(memberDataField.label),
+                type: memberDataField.type,
+                required: memberDataField.required !== false,
+            }
             : field;
         const isMemberDataField = memberDataField !== undefined;
         row.classList.toggle('template-field-member-data', isMemberDataField);
@@ -1710,10 +1718,13 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
     form.querySelectorAll('[data-member-data-field-select]').forEach((memberFieldSelect) => {
         memberFieldSelect.addEventListener('change', () => {
-            if (!memberFieldSelect.value.startsWith('member:')) {
+            const memberFieldKey = memberFieldSelect.value.startsWith('member:')
+                ? memberFieldSelect.value.slice('member:'.length)
+                : memberFieldSelect.value;
+            if (!memberFieldKey) {
                 return;
             }
-            const memberDataField = memberDataFieldByKey.get(memberFieldSelect.value.slice('member:'.length));
+            const memberDataField = memberDataFieldByKey.get(memberFieldKey);
             if (!memberDataField || fields.some((field) => field.key === memberDataField.key)) {
                 memberFieldSelect.value = '';
                 return;
@@ -1722,7 +1733,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             addFieldRow({
                 ...memberDataField,
                 label: letterText(memberDataField.label),
-                required: true,
+                required: memberDataField.required !== false,
             });
             memberFieldSelect.value = '';
             syncFields();

@@ -67,9 +67,9 @@
                                 <p class="field-hint">{{ __('There are no active organization members to select as a recipient.') }}</p>
                             @endif
                         @elseif (isset($memberDataFields[$field['key']]) && $field['type'] === 'textarea')
-                            <textarea class="form-input form-textarea" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" rows="4" maxlength="5000" readonly required data-member-data-field="{{ $field['key'] }}"></textarea>
+                            <textarea class="form-input form-textarea" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" rows="4" maxlength="5000" readonly @required($field['required']) data-member-data-field="{{ $field['key'] }}"></textarea>
                         @elseif (isset($memberDataFields[$field['key']]))
-                            <input class="form-input" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" type="{{ $field['type'] }}" value="" @if ($field['key'] === 'phone_number') maxlength="30" @endif readonly required data-member-data-field="{{ $field['key'] }}">
+                            <input class="form-input" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" type="{{ $field['type'] }}" value="" @if (str_starts_with($field['key'], 'address_line_')) maxlength="255" @elseif ($field['key'] === 'phone_number') maxlength="30" @endif readonly @required($field['required']) data-member-data-field="{{ $field['key'] }}">
                         @elseif (isset($recipientDataFields[$field['key']]))
                             <input class="form-input" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" type="{{ $field['type'] }}" value="{{ old('field_values.'.$field['key']) }}" @if ($field['type'] === 'text') maxlength="255" @endif @required($field['required']) data-member-data-field="{{ $field['key'] }}" data-recipient-data-fallback>
                         @elseif ($field['type'] === 'textarea')

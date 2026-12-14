@@ -106,7 +106,7 @@
         @php
             $memberWizardFields = [
                 1 => $addingMember ? ['email', 'name'] : ['name'],
-                2 => ['identification_type', 'identification_number', 'phone_number', 'gender', 'marital_status', 'home_address'],
+                2 => ['identification_type', 'identification_number', 'phone_number', 'gender', 'marital_status', 'address_line_1', 'address_line_2', 'address_line_3'],
                 3 => ['role', 'status', 'sub_organization_id', 'department_id', 'employee_no', 'job_title_id', 'join_date', 'probation_end_date', 'is_executive'],
                 4 => ['supervisor_membership_id', 'manager_membership_id'],
             ];
@@ -218,12 +218,20 @@
                     </div>
                 </div>
                 <div class="form-field">
-                    <label for="member-home-address">{{ __('Home address') }}</label>
-                    <textarea class="form-input" id="member-home-address" name="home_address" rows="3" maxlength="2000" autocomplete="street-address">{{ old('home_address', $editingMember->home_address ?? '') }}</textarea>
-                    @error('home_address')
-                        <span class="field-error">{{ $message }}</span>
-                    @enderror
+                    <label for="member-home-address">{{ __('Legacy home address (read only)') }}</label>
+                    <textarea class="form-input" id="member-home-address" rows="3" maxlength="2000" readonly aria-readonly="true">{{ $editingMember->home_address ?? '' }}</textarea>
+                    <p class="field-hint">{{ __('This legacy address is retained for other Syazna systems and cannot be changed here.') }}</p>
                 </div>
+                <p class="field-hint">{{ __('Address line 1 is required when line 2 or line 3 is provided.') }}</p>
+                @foreach (['address_line_1' => 'Address line 1', 'address_line_2' => 'Address line 2', 'address_line_3' => 'Address line 3'] as $addressField => $addressLabel)
+                    <div class="form-field">
+                        <label for="member-{{ $addressField }}">{{ __($addressLabel) }}</label>
+                        <input class="form-input" id="member-{{ $addressField }}" name="{{ $addressField }}" value="{{ old($addressField, $editingMember->{$addressField} ?? '') }}" maxlength="255" autocomplete="off">
+                        @error($addressField)
+                            <span class="field-error">{{ $message }}</span>
+                        @enderror
+                    </div>
+                @endforeach
             </fieldset>
             </section>
             <section class="setup-wizard-panel" data-wizard-step="3" hidden>
