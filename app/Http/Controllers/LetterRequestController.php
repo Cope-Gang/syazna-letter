@@ -131,16 +131,28 @@ class LetterRequestController extends Controller
     {
         [$identity, $letterTemplate, $version] = $this->publishedVersion($request, $template);
         $content = app(LetterTemplateContent::class);
+        $previewSections = [
+            'header' => $content->sanitizeHtml((string) ($version->header_html ?? ''), 'header_html'),
+            'body' => $content->sanitizeHtml((string) $version->body_html, 'body_html'),
+            'footer' => $content->sanitizeHtml((string) ($version->footer_html ?? ''), 'footer_html'),
+        ];
         $templateFields = $content->fieldsFromJson($version->fields);
         $fields = $content->fieldsForRequest(
             $templateFields,
-            (string) ($version->header_html ?? '').$version->body_html.(string) ($version->footer_html ?? ''),
+            $previewSections['header'].$previewSections['body'].$previewSections['footer'],
         );
         $memberDataFieldTypes = $content->memberDataFieldTypes();
-        $memberDataFields = array_intersect_key(
-            $memberDataFieldTypes,
-            array_fill_keys(array_column($fields, 'key'), true),
-        );
+        $memberDataFields = [];
+        $recipientDataFields = [];
+        foreach ($fields as $field) {
+            $sourceKey = $content->memberDataFieldSourceKey($field['key']);
+            if ($sourceKey !== null) {
+                $recipientDataFields[$field['key']] = $sourceKey;
+                if ($field['key'] === $sourceKey) {
+                    $memberDataFields[$field['key']] = $memberDataFieldTypes[$sourceKey];
+                }
+            }
+        }
         $templateScope = $letterTemplate->getAttribute('scope');
         $templateSubOrganizationId = $letterTemplate->getAttribute('sub_organization_id');
         $subOrganizations = app(SubOrganizationCatalog::class)->forOrganization(
@@ -173,8 +185,10 @@ class LetterRequestController extends Controller
             'identity',
             'letterTemplate',
             'version',
+            'previewSections',
             'fields',
             'memberDataFields',
+            'recipientDataFields',
             'recipients',
             'subOrganizations',
             'defaultSubOrganizationId',
@@ -197,10 +211,9 @@ class LetterRequestController extends Controller
             $content->fieldsFromJson($version->fields),
             (string) ($version->header_html ?? '').$version->body_html.(string) ($version->footer_html ?? ''),
         );
-        $memberDataFieldTypes = $content->memberDataFieldTypes();
         $memberDataKeys = array_values(array_filter(
             array_column($fields, 'key'),
-            static fn (string $key): bool => isset($memberDataFieldTypes[$key]),
+            static fn (string $key): bool => $content->memberDataFieldSourceKey($key) !== null,
         ));
         if ($memberDataKeys === []) {
             return response()->json(['values' => []]);
@@ -308,9 +321,10 @@ class LetterRequestController extends Controller
         $bodyHtml = $content->sanitizeHtml($version->body_html, 'body_html');
         $footerHtml = $content->sanitizeHtml((string) ($version->footer_html ?? ''), 'footer_html');
         $content->assertPublishable($headerHtml.$bodyHtml.$footerHtml, $templateFields);
-        $renderedHeaderHtml = $content->render($headerHtml, $fieldValues);
-        $renderedBodyHtml = $content->render($bodyHtml, $fieldValues);
-        $renderedFooterHtml = $content->render($footerHtml, $fieldValues);
+        $locale = app()->getLocale();
+        $renderedHeaderHtml = $content->render($headerHtml, $fieldValues, $templateFields, $locale);
+        $renderedBodyHtml = $content->render($bodyHtml, $fieldValues, $templateFields, $locale);
+        $renderedFooterHtml = $content->render($footerHtml, $fieldValues, $templateFields, $locale);
 
         $letter = DB::connection('letter');
         $pdf = app(LetterDocumentRenderer::class)->renderPdf(
@@ -465,16 +479,21 @@ class LetterRequestController extends Controller
      */
     private function recipientMemberDataValues(object $recipient, array $fieldKeys): array
     {
-        $fieldTypes = app(LetterTemplateContent::class)->memberDataFieldTypes();
+        $content = app(LetterTemplateContent::class);
         $values = [];
 
         foreach ($fieldKeys as $key) {
-            if (! isset($fieldTypes[$key])) {
+            $sourceKey = $content->memberDataFieldSourceKey($key);
+            if ($sourceKey === null) {
                 continue;
             }
 
-            $value = (string) ($recipient->{$key} ?? '');
-            $values[$key] = match ($key) {
+            $value = (string) ($recipient->{$sourceKey} ?? '');
+            if ($sourceKey !== $key && trim($value) === '') {
+                continue;
+            }
+
+            $values[$key] = match ($sourceKey) {
                 'gender' => match ($value) {
                     'male' => __('Male'),
                     'female' => __('Female'),

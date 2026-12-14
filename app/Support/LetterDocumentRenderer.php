@@ -167,6 +167,10 @@ final class LetterDocumentRenderer
             .'.letter-details-table { table-layout: fixed; border-collapse: collapse; margin: 0 0 7.8pt; }'
             .'.letter-details-table th, .letter-details-table td { border: 0; padding: 0; vertical-align: top; }'
             .'.letter-details-table th { width: 30%; font-weight: bold; text-align: right; }'
+            .'.letter-space-between { table-layout: fixed; border-collapse: collapse; margin: 0 0 7.8pt; }'
+            .'.letter-space-between td { border: 0; padding: 0; vertical-align: top; }'
+            .'.letter-space-between td:first-child { text-align: left; }'
+            .'.letter-space-between td:last-child { text-align: right; }'
             .'blockquote { border-left: 3px solid #9aa4b4; margin-left: 0; padding-left: 12px; }'
             .'</style></head><body>'.$header.'<main class="letter-pdf-body">'.$bodyHtml.'</main>'.$footer.'</body></html>';
     }

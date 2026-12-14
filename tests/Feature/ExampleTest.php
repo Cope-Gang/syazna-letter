@@ -178,6 +178,17 @@ class ExampleTest extends TestCase
             ->assertSee('Create letter');
         $this->get(route('letter-requests.create', $templateId))
             ->assertOk()
+            ->assertSee('data-live-letter-preview', false)
+            ->assertSee('data-letter-preview-locale="'.app()->getLocale().'"', false)
+            ->assertSee('data-letter-preview-source="header"', false)
+            ->assertSee('data-letter-preview-source="body"', false)
+            ->assertSee('data-letter-preview-source="footer"', false)
+            ->assertSee('data-template-artwork="header"', false)
+            ->assertSee('data-template-artwork="footer"', false)
+            ->assertSee('data-letter-preview-page-template', false)
+            ->assertSee('data-letter-preview-pages', false)
+            ->assertSee('Letter preview')
+            ->assertSee('Dear {{recipient_name}}, your letter is ready.', false)
             ->assertSee('<select', false)
             ->assertSee('name="field_values[recipient_name]"', false)
             ->assertSee('value="'.$recipientMembershipId.'"', false)
@@ -285,6 +296,7 @@ class ExampleTest extends TestCase
         [$templateId, $versionId] = $this->createPublishedTemplate($organizationId);
         $fields = [
             ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+            ['key' => 'staff_id', 'label' => 'Staff ID', 'type' => 'text', 'required' => false],
             ['key' => 'employee_no', 'label' => 'Employee number', 'type' => 'number', 'required' => false],
             ['key' => 'job_title', 'label' => 'Job title', 'type' => 'text', 'required' => false],
             ['key' => 'department', 'label' => 'Department', 'type' => 'text', 'required' => false],
@@ -295,22 +307,27 @@ class ExampleTest extends TestCase
             ['key' => 'home_address', 'label' => 'Home address', 'type' => 'textarea', 'required' => false],
             ['key' => 'last_working_date', 'label' => 'Last working date', 'type' => 'date', 'required' => false],
             ['key' => 'phone_number', 'label' => 'Phone number', 'type' => 'text', 'required' => false],
+            ['key' => 'ic_number', 'label' => 'IC Number', 'type' => 'text', 'required' => false],
             ['key' => 'identification_number', 'label' => 'Identification number', 'type' => 'text', 'required' => false],
         ];
         DB::connection('letter')->table('letter_template_versions')
             ->where('id', $versionId)
             ->update([
                 'fields' => json_encode($fields, JSON_THROW_ON_ERROR),
-                'body_html' => '<p>{{recipient_name}} · {{employee_no}} · {{job_title}} · {{probation_end_date}} · {{join_date}} · {{gender}} · {{marital_status}} · {{home_address}} · {{last_working_date}} · {{phone_number}} · {{identification_number}}</p>',
+                'body_html' => '<p>{{recipient_name}} · {{staff_id}} · {{employee_no}} · {{job_title}} · {{probation_end_date}} · {{join_date}} · {{gender}} · {{marital_status}} · {{home_address}} · {{last_working_date}} · {{phone_number}} · {{ic_number}} · {{identification_number}}</p>',
             ]);
 
         $this->actingAs($requester)->withSession(['letter.organization_id' => $organizationId]);
         $this->get(route('letter-requests.create', $templateId))
             ->assertOk()
+            ->assertSee('data-member-data-field="staff_id"', false)
+            ->assertDontSee('readonly required data-member-data-field="staff_id"', false)
             ->assertSee('data-member-data-field="employee_no"', false)
             ->assertSee('readonly required data-member-data-field="employee_no"', false)
             ->assertSee('type="date"', false)
             ->assertSee('type="tel"', false)
+            ->assertSee('data-member-data-field="ic_number"', false)
+            ->assertDontSee('readonly required data-member-data-field="ic_number"', false)
             ->assertSee('id="field-home_address"', false)
             ->assertDontSee('id="field-department"', false);
 
@@ -320,6 +337,7 @@ class ExampleTest extends TestCase
         ]));
         $response->assertOk()->assertExactJson([
             'values' => [
+                'staff_id' => 'EMP-104',
                 'employee_no' => 'EMP-104',
                 'job_title' => 'Finance Manager',
                 'probation_end_date' => '2024-05-03',
@@ -329,6 +347,7 @@ class ExampleTest extends TestCase
                 'home_address' => '12 Main Street',
                 'last_working_date' => '2026-03-31',
                 'phone_number' => '0123456789',
+                'ic_number' => 'ID-104',
                 'identification_number' => 'ID-104',
             ],
         ]);
@@ -346,6 +365,8 @@ class ExampleTest extends TestCase
             'sub_organization_id' => 'organization',
             'field_values' => [
                 'recipient_name' => $recipientMembershipId,
+                'staff_id' => 'FORGED',
+                'ic_number' => 'FORGED',
                 'employee_no' => 'FORGED',
                 'last_working_date' => '2000-01-01',
             ],
@@ -356,8 +377,81 @@ class ExampleTest extends TestCase
         $response->assertRedirect(route('generated-letters.download', $generatedLetter->id));
         $fieldValues = json_decode($generatedLetter->field_values, true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame('EMP-104', $fieldValues['employee_no']);
+        $this->assertSame('EMP-104', $fieldValues['staff_id']);
+        $this->assertSame('ID-104', $fieldValues['ic_number']);
         $this->assertSame('2026-03-31', $fieldValues['last_working_date']);
         $this->assertArrayNotHasKey('department', $fieldValues);
+
+        $recipientWithoutStaffId = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($recipientWithoutStaffId, $organizationId);
+        $recipientWithoutStaffIdMembershipId = $this->membershipId($recipientWithoutStaffId, $organizationId);
+        DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $versionId)
+            ->update([
+                'fields' => json_encode([
+                    ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+                    ['key' => 'staff_id', 'label' => 'Staff ID', 'type' => 'text', 'required' => true],
+                ], JSON_THROW_ON_ERROR),
+                'body_html' => '<p>{{recipient_name}} · {{staff_id}}</p>',
+            ]);
+        $this->getJson(route('letter-requests.recipient-data', $templateId).'?'.http_build_query([
+            'template_version_id' => $versionId,
+            'recipient_membership_id' => $recipientWithoutStaffIdMembershipId,
+        ]))->assertOk()->assertExactJson(['values' => []]);
+
+        $this->post(route('letter-requests.store', $templateId), [
+            'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
+            'field_values' => [
+                'recipient_name' => $recipientWithoutStaffIdMembershipId,
+                'staff_id' => 'MANUAL-104',
+            ],
+        ])->assertRedirect();
+        $fallbackGeneratedLetter = DB::connection('letter')->table('generated_letters')
+            ->where('template_id', $templateId)
+            ->where('id', '!=', $generatedLetter->id)
+            ->first();
+        $this->assertNotNull($fallbackGeneratedLetter);
+        $fallbackFieldValues = json_decode($fallbackGeneratedLetter->field_values, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('MANUAL-104', $fallbackFieldValues['staff_id']);
+    }
+
+    public function test_date_fields_render_as_localized_long_dates_without_changing_other_values(): void
+    {
+        $content = app(LetterTemplateContent::class);
+        $fields = [
+            ['key' => 'letter_date', 'label' => 'Letter date', 'type' => 'date', 'required' => true],
+            ['key' => 'reference', 'label' => 'Reference', 'type' => 'text', 'required' => true],
+        ];
+        $html = '<p>{{letter_date}} — {{reference}}</p>';
+        $values = [
+            'letter_date' => '2026-12-31',
+            'reference' => 'REF-2026',
+        ];
+
+        $this->assertSame(
+            '<p>31 December 2026 — REF-2026</p>',
+            $content->render($html, $values, $fields, 'en'),
+        );
+        $this->assertSame(
+            '<p>31 Disember 2026 — REF-2026</p>',
+            $content->render($html, $values, $fields, 'ms'),
+        );
+        $this->assertSame('2026-12-31', $values['letter_date']);
+    }
+
+    public function test_template_layout_table_classes_survive_sanitization(): void
+    {
+        $content = app(LetterTemplateContent::class);
+        $html = '<table class="letter-details-table"><tbody><tr><td>Label</td><td>Value</td></tr></tbody></table>'
+            .'<table class="letter-space-between"><tbody><tr><td>Left</td>'
+            .'<td style="text-align:right">Right</td></tr></tbody></table>';
+
+        $sanitizedHtml = $content->sanitizeHtml($html);
+
+        $this->assertStringContainsString('class="letter-details-table"', $sanitizedHtml);
+        $this->assertStringContainsString('class="letter-space-between"', $sanitizedHtml);
+        $this->assertStringContainsString('style="text-align:right"', $sanitizedHtml);
     }
 
     public function test_used_member_data_field_requires_a_saved_recipient_value(): void
@@ -622,10 +716,13 @@ class ExampleTest extends TestCase
         $this->actingAs($hr)->withSession(['letter.organization_id' => $organizationId]);
         $largeImageDataUri = $this->largePngDataUri(600_000);
 
-        $this->get('/templates/create')
+        $templateBuilderResponse = $this->get('/templates/create');
+        $templateBuilderResponse
             ->assertOk()
             ->assertSee('data-template-builder', false)
             ->assertSee('data-member-data-field-select', false)
+            ->assertSee('data-request-field-options', false)
+            ->assertSee('aria-label="Choose a field to insert or add"', false)
             ->assertSee('value="employee_no"', false)
             ->assertSee('Last working date')
             ->assertSee('data-template-tab="header"', false)
@@ -646,6 +743,11 @@ class ExampleTest extends TestCase
             ->assertSee('Choose a letter type')
             ->assertSee('value="Times New Roman" selected', false)
             ->assertSee('Letter preview, page 1');
+        $templateBuilderResponse->assertSee('data-insert-space-between', false)
+            ->assertSee('Insert left/right row');
+        $this->assertSame(3, substr_count($templateBuilderResponse->getContent(), 'data-insert-space-between'));
+        $this->assertSame(4, substr_count($templateBuilderResponse->getContent(), 'data-member-data-field-select'));
+        $this->assertSame(3, substr_count($templateBuilderResponse->getContent(), 'data-template-placeholder-select'));
 
         $this->post('/templates', [
             'title' => 'Employment confirmation',

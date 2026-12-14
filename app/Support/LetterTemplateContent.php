@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Carbon\CarbonImmutable;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -34,6 +35,11 @@ final class LetterTemplateContent
         'last_working_date' => 'date',
         'phone_number' => 'tel',
         'identification_number' => 'text',
+    ];
+
+    private const MEMBER_DATA_FIELD_ALIASES = [
+        'staff_id' => 'employee_no',
+        'ic_number' => 'identification_number',
     ];
 
     private const ALLOWED_FONT_FAMILIES = [
@@ -99,10 +105,12 @@ final class LetterTemplateContent
             }
 
             $keys[$field['key']] = true;
+            $memberDataSourceKey = self::MEMBER_DATA_FIELD_ALIASES[$field['key']] ?? $field['key'];
+            $memberDataType = self::MEMBER_DATA_FIELD_TYPES[$memberDataSourceKey] ?? null;
             $normalized[] = [
                 'key' => $field['key'],
                 'label' => trim($field['label']),
-                'type' => self::MEMBER_DATA_FIELD_TYPES[$field['key']] ?? $field['type'],
+                'type' => $memberDataType ?? $field['type'],
                 'required' => isset(self::MEMBER_DATA_FIELD_TYPES[$field['key']]) || $field['required'],
             ];
         }
@@ -131,6 +139,15 @@ final class LetterTemplateContent
     public function memberDataFieldTypes(): array
     {
         return self::MEMBER_DATA_FIELD_TYPES;
+    }
+
+    public function memberDataFieldSourceKey(string $key): ?string
+    {
+        if (isset(self::MEMBER_DATA_FIELD_TYPES[$key])) {
+            return $key;
+        }
+
+        return self::MEMBER_DATA_FIELD_ALIASES[$key] ?? null;
     }
 
     /**
@@ -294,16 +311,33 @@ final class LetterTemplateContent
 
     /**
      * @param  array<string, string>  $values
+     * @param  list<array{key: string, label: string, type: string, required: bool}>  $fields
      */
-    public function render(string $html, array $values): string
+    public function render(string $html, array $values, array $fields, string $locale): string
     {
+        $fieldTypes = array_column($fields, 'type', 'key');
+
         return preg_replace_callback(
             '/\{\{\s*([a-z][a-z0-9_]{0,49})\s*\}\}/',
-            fn (array $match): string => htmlspecialchars(
-                $values[$match[1]] ?? '',
-                ENT_QUOTES | ENT_SUBSTITUTE,
-                'UTF-8',
-            ),
+            function (array $match) use ($values, $fieldTypes, $locale): string {
+                $key = $match[1];
+                $value = $values[$key] ?? '';
+
+                if ($value !== '' && ($fieldTypes[$key] ?? null) === 'date') {
+                    $date = CarbonImmutable::createFromFormat('!Y-m-d', $value);
+                    if ($date === false || $date->format('Y-m-d') !== $value) {
+                        throw new \LogicException('Validated date fields must use the Y-m-d format.');
+                    }
+
+                    $value = $date->locale($locale)->translatedFormat('j F Y');
+                }
+
+                return htmlspecialchars(
+                    $value,
+                    ENT_QUOTES | ENT_SUBSTITUTE,
+                    'UTF-8',
+                );
+            },
             $html,
         ) ?? $html;
     }
@@ -340,6 +374,9 @@ final class LetterTemplateContent
 
                             continue;
                         }
+                    } elseif ($tag === 'table' && $name === 'class'
+                        && \in_array($value, ['letter-details-table', 'letter-space-between'], true)) {
+                        continue;
                     } elseif ($tag === 'img' && $name === 'src'
                         && $this->isSafeImageDataUri($value, \in_array($sectionAttribute, ['header_html', 'footer_html'], true))) {
                         continue;

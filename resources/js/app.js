@@ -329,6 +329,9 @@ document.querySelectorAll('[data-recipient-data-url]').forEach((form) => {
         const requestNumber = ++activeRequest;
         fields.forEach((field) => {
             field.value = '';
+            if (field.hasAttribute('data-recipient-data-fallback')) {
+                field.readOnly = false;
+            }
         });
         feedback.hidden = true;
         feedback.textContent = '';
@@ -357,7 +360,11 @@ document.querySelectorAll('[data-recipient-data-url]').forEach((form) => {
             fields.forEach((field) => {
                 const value = payload.values?.[field.dataset.memberDataField];
                 field.value = typeof value === 'string' ? value : '';
+                if (field.hasAttribute('data-recipient-data-fallback')) {
+                    field.readOnly = field.value !== '';
+                }
             });
+            form.dispatchEvent(new Event('input'));
         } catch (error) {
             console.error('Unable to load recipient member data.', error);
             if (requestNumber === activeRequest) {
@@ -371,6 +378,428 @@ document.querySelectorAll('[data-recipient-data-url]').forEach((form) => {
     if (recipientSelect.value) {
         loadRecipientData();
     }
+});
+
+document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
+    const sources = new Map(
+        [...form.querySelectorAll('[data-letter-preview-source]')]
+            .map((template) => [template.dataset.letterPreviewSource, template]),
+    );
+    const previewPages = form.querySelector('[data-letter-preview-pages]');
+    const pageTemplate = form.querySelector('[data-letter-preview-page-template]');
+    const pageCount = form.querySelector('[data-letter-preview-page-count]');
+    const fieldLabels = new Map(
+        [...form.querySelectorAll('.letter-request-field label[for]')]
+            .map((label) => {
+                const input = form.querySelector(`#${CSS.escape(label.htmlFor)}`);
+                const fieldKey = input?.name.match(/^field_values\[([a-z][a-z0-9_]{0,49})\]$/)?.[1];
+                return fieldKey ? [fieldKey, label.textContent.replace('*', '').trim()] : null;
+            })
+            .filter((entry) => entry !== null),
+    );
+    const formatDateForPreview = (value) => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+        if (match === null) {
+            return value;
+        }
+
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (date.getUTCFullYear() !== year
+            || date.getUTCMonth() !== month - 1
+            || date.getUTCDate() !== day) {
+            return value;
+        }
+
+        const monthName = new Intl.DateTimeFormat(form.dataset.letterPreviewLocale || 'en', {
+            month: 'long',
+            timeZone: 'UTC',
+        }).format(date);
+
+        return `${day} ${monthName} ${year}`;
+    };
+
+    if (sources.size !== 3
+        || !(previewPages instanceof HTMLElement)
+        || !(pageTemplate instanceof HTMLTemplateElement)
+        || !(pageCount instanceof HTMLElement)) {
+        console.error('The letter preview is missing a template section.');
+        return;
+    }
+
+    let previewRenderVersion = 0;
+    let lastPreviewWidth = 0;
+
+    const replacePlaceholders = (content, values) => {
+        const textNodes = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (textNodes.nextNode()) {
+            nodes.push(textNodes.currentNode);
+        }
+
+        nodes.forEach((textNode) => {
+            const text = textNode.textContent ?? '';
+            const placeholderPattern = /\{\{\s*([a-z][a-z0-9_]{0,49})\s*\}\}/g;
+            let match;
+            let lastIndex = 0;
+            const replacement = document.createDocumentFragment();
+            while ((match = placeholderPattern.exec(text)) !== null) {
+                replacement.append(document.createTextNode(text.slice(lastIndex, match.index)));
+                const value = values.get(match[1]) ?? '';
+                const placeholder = document.createElement('span');
+                placeholder.className = 'letter-request-preview-value';
+                placeholder.textContent = value || fieldLabels.get(match[1]) || match[1];
+                placeholder.classList.toggle('is-empty', !value);
+                replacement.append(placeholder);
+                lastIndex = placeholderPattern.lastIndex;
+            }
+
+            if (lastIndex > 0) {
+                replacement.append(document.createTextNode(text.slice(lastIndex)));
+                textNode.replaceWith(replacement);
+            }
+        });
+
+        return content;
+    };
+
+    const createTextFragment = (source, textNodes, start, end) => {
+        if (source.nodeType === Node.TEXT_NODE) {
+            return document.createTextNode((source.textContent ?? '').slice(start, end));
+        }
+
+        const findTextPosition = (target) => {
+            let offset = 0;
+            for (const textNode of textNodes) {
+                const length = textNode.textContent?.length ?? 0;
+                if (target <= offset + length) {
+                    return { node: textNode, offset: target - offset };
+                }
+                offset += length;
+            }
+
+            const lastNode = textNodes[textNodes.length - 1];
+            return { node: lastNode, offset: lastNode.textContent?.length ?? 0 };
+        };
+        const range = document.createRange();
+        const rangeStart = findTextPosition(start);
+        const rangeEnd = findTextPosition(end);
+        range.setStart(rangeStart.node, rangeStart.offset);
+        range.setEnd(rangeEnd.node, rangeEnd.offset);
+
+        const wrapper = source.cloneNode(false);
+        wrapper.append(range.cloneContents());
+
+        return wrapper;
+    };
+
+    const getTextNodes = (source) => {
+        if (source.nodeType === Node.TEXT_NODE) {
+            return [source];
+        }
+
+        const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+        const textNodes = [];
+        while (walker.nextNode()) {
+            textNodes.push(walker.currentNode);
+        }
+
+        return textNodes;
+    };
+
+    const scalePreviewTypography = (container, scale, normalizeBodyLineHeight = false) => {
+        const elements = [container, ...container.querySelectorAll('[style]')];
+        elements.forEach((element) => {
+            if (!(element instanceof HTMLElement)) {
+                return;
+            }
+
+            const fontSize = /^(-?\d+(?:\.\d+)?)(pt|px)$/i.exec(
+                element.style.getPropertyValue('font-size').trim(),
+            );
+            if (fontSize !== null) {
+                element.style.setProperty(
+                    'font-size',
+                    `${Number((Number(fontSize[1]) * scale).toFixed(4))}${fontSize[2]}`,
+                );
+            }
+
+            const lineHeight = element.style.getPropertyValue('line-height').trim();
+            if (normalizeBodyLineHeight && /^(?:1(?:\.15|\.5)?|2)$/i.test(lineHeight)) {
+                element.style.setProperty(
+                    'line-height',
+                    Number((Number(lineHeight) / 1.28).toFixed(4)).toString(),
+                );
+                return;
+            }
+
+            const sizedLineHeight = /^(-?\d+(?:\.\d+)?)(pt|px)$/i.exec(lineHeight);
+            if (sizedLineHeight !== null) {
+                element.style.setProperty(
+                    'line-height',
+                    `${Number((Number(sizedLineHeight[1]) * scale).toFixed(4))}${sizedLineHeight[2]}`,
+                );
+            }
+        });
+    };
+
+    const updatePageLayout = (page) => {
+        const header = page.querySelector('[data-letter-preview-section="header"]');
+        const footer = page.querySelector('[data-letter-preview-section="footer"]');
+        if (!(header instanceof HTMLElement) || !(footer instanceof HTMLElement)) {
+            console.error('A4 preview page is missing a header or footer.');
+            return;
+        }
+
+        const pageBounds = page.getBoundingClientRect();
+        const millimetersToPixels = pageBounds.height / 297;
+        const defaultMargin = millimetersToPixels * 22;
+        const sectionGap = millimetersToPixels * 3;
+        const headerSpace = header.innerHTML.trim() === ''
+            ? defaultMargin
+            : Math.max(defaultMargin, header.getBoundingClientRect().height + sectionGap);
+        const footerSpace = footer.innerHTML.trim() === ''
+            ? defaultMargin
+            : Math.max(defaultMargin, footer.getBoundingClientRect().height + sectionGap);
+
+        page.style.setProperty('--template-body-top', `${headerSpace}px`);
+        page.style.setProperty('--template-body-bottom', `${footerSpace}px`);
+    };
+
+    const renderPreview = () => {
+        const renderVersion = ++previewRenderVersion;
+        previewPages.replaceChildren();
+        const values = new Map();
+        form.querySelectorAll('[name^="field_values["]').forEach((field) => {
+            const fieldKey = field.name.match(/^field_values\[([a-z][a-z0-9_]{0,49})\]$/)?.[1];
+            if (!fieldKey) {
+                return;
+            }
+
+            if (fieldKey === 'recipient_name' && field instanceof HTMLSelectElement) {
+                values.set(fieldKey, field.selectedOptions[0]?.dataset.previewName ?? '');
+                return;
+            }
+
+            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+                const value = field.value.trim();
+                values.set(fieldKey, field instanceof HTMLInputElement && field.type === 'date'
+                    ? formatDateForPreview(value)
+                    : value);
+            }
+        });
+
+        const sections = new Map();
+        sources.forEach((source, sectionName) => {
+            if (!(source instanceof HTMLTemplateElement)) {
+                console.error('The letter preview template section is unavailable.');
+                return;
+            }
+
+            sections.set(sectionName, replacePlaceholders(source.content.cloneNode(true), values));
+        });
+
+        const previewWidth = previewPages.getBoundingClientRect().width;
+        const previewScale = previewWidth > 0
+            ? Math.min(1, previewWidth / (210 * 96 / 25.4))
+            : 1;
+        scalePreviewTypography(sections.get('header'), previewScale);
+        scalePreviewTypography(sections.get('body'), previewScale, true);
+        scalePreviewTypography(sections.get('footer'), previewScale);
+
+        let pageNumber = 0;
+        const createPage = () => {
+            pageNumber += 1;
+            const content = pageTemplate.content.cloneNode(true);
+            const page = content.querySelector('[data-letter-preview-page]');
+            const header = content.querySelector('[data-letter-preview-section="header"]');
+            const body = content.querySelector('[data-letter-preview-section="body"]');
+            const footer = content.querySelector('[data-letter-preview-section="footer"]');
+            if (!(page instanceof HTMLElement)
+                || !(header instanceof HTMLElement)
+                || !(body instanceof HTMLElement)
+                || !(footer instanceof HTMLElement)) {
+                console.error('A4 preview page is missing a content section.');
+                return null;
+            }
+
+            const headerContent = sections.get('header');
+            const footerContent = sections.get('footer');
+            if (!(headerContent instanceof DocumentFragment) || !(footerContent instanceof DocumentFragment)) {
+                console.error('The letter preview is missing header or footer content.');
+                return null;
+            }
+
+            page.setAttribute('aria-label', letterText('Letter preview, page :page').replace(':page', String(pageNumber)));
+            page.classList.toggle('has-header', headerContent.textContent?.trim() !== '' || headerContent.querySelector('img') !== null);
+            page.classList.toggle('has-footer', footerContent.textContent?.trim() !== '' || footerContent.querySelector('img') !== null);
+            page.classList.toggle(
+                'has-header-artwork',
+                headerContent.querySelector('img[data-template-artwork="header"]') !== null,
+            );
+            page.classList.toggle(
+                'has-footer-artwork',
+                footerContent.querySelector('img[data-template-artwork="footer"]') !== null,
+            );
+            header.replaceChildren(headerContent.cloneNode(true));
+            footer.replaceChildren(footerContent.cloneNode(true));
+            previewPages.append(page);
+            updatePageLayout(page);
+
+            return { page, body };
+        };
+
+        let currentPage = createPage();
+        if (currentPage === null) {
+            return;
+        }
+
+        const createNextPage = () => {
+            const nextPage = createPage();
+            if (nextPage !== null) {
+                nextPage.page.style.setProperty(
+                    '--template-body-top',
+                    currentPage.page.style.getPropertyValue('--template-body-top'),
+                );
+                nextPage.page.style.setProperty(
+                    '--template-body-bottom',
+                    currentPage.page.style.getPropertyValue('--template-body-bottom'),
+                );
+                currentPage = nextPage;
+            }
+
+            return currentPage;
+        };
+
+        const wrapNode = (node, wrappers) => {
+            let wrappedNode = node;
+            [...wrappers].reverse().forEach((wrapper) => {
+                const parent = wrapper.cloneNode(false);
+                parent.append(wrappedNode);
+                wrappedNode = parent;
+            });
+
+            return wrappedNode;
+        };
+
+        const paginateTextNode = (source, startPage, wrappers) => {
+            const textNodes = getTextNodes(source);
+            const fullText = source.textContent ?? '';
+            let offset = 0;
+            let activePage = startPage;
+
+            while (offset < fullText.length) {
+                const body = activePage.body;
+                let low = offset + 1;
+                let high = fullText.length;
+                let bestFit = offset;
+
+                while (low <= high) {
+                    const end = Math.floor((low + high) / 2);
+                    const candidate = wrapNode(
+                        createTextFragment(source, textNodes, offset, end),
+                        wrappers,
+                    );
+                    body.append(candidate);
+                    const fits = body.scrollHeight <= body.clientHeight + 1;
+                    candidate.remove();
+                    if (fits) {
+                        bestFit = end;
+                        low = end + 1;
+                    } else {
+                        high = end - 1;
+                    }
+                }
+
+                if (bestFit === offset) {
+                    if (body.childNodes.length > 0) {
+                        activePage = createNextPage();
+                        continue;
+                    }
+                    bestFit = Math.min(fullText.length, offset + 1);
+                } else if (bestFit < fullText.length) {
+                    let wordBoundary = bestFit;
+                    while (wordBoundary > offset && !/\s/.test(fullText[wordBoundary - 1])) {
+                        wordBoundary -= 1;
+                    }
+                    if (wordBoundary > offset) {
+                        bestFit = wordBoundary;
+                    }
+                }
+
+                body.append(wrapNode(
+                    createTextFragment(source, textNodes, offset, bestFit),
+                    wrappers,
+                ));
+                offset = bestFit;
+                if (offset < fullText.length) {
+                    activePage = createNextPage();
+                }
+            }
+
+            return activePage;
+        };
+
+        const bodyContent = sections.get('body');
+        if (!(bodyContent instanceof DocumentFragment)) {
+            console.error('The letter preview is missing body content.');
+            return;
+        }
+        const blockTags = new Set(['div', 'p', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'table', 'blockquote', 'hr']);
+        const appendNodeToPages = (sourceNode, wrappers = []) => {
+            if (sourceNode instanceof HTMLElement
+                && sourceNode.tagName.toLowerCase() === 'div'
+                && [...sourceNode.children].some((child) => blockTags.has(child.tagName.toLowerCase()))) {
+                [...sourceNode.childNodes].forEach((child) => {
+                    appendNodeToPages(child, [...wrappers, sourceNode]);
+                });
+                return;
+            }
+
+            let body = currentPage.body;
+            const candidate = wrapNode(sourceNode.cloneNode(true), wrappers);
+            body.append(candidate);
+            if (body.scrollHeight <= body.clientHeight + 1) {
+                return;
+            }
+
+            candidate.remove();
+            if (body.childNodes.length > 0) {
+                currentPage = createNextPage();
+                body = currentPage.body;
+                body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
+                if (body.scrollHeight <= body.clientHeight + 1) {
+                    return;
+                }
+                body.replaceChildren();
+            }
+
+            if ((sourceNode.textContent ?? '').length > 0) {
+                currentPage = paginateTextNode(sourceNode, currentPage, wrappers);
+                return;
+            }
+
+            currentPage.body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
+        };
+        [...bodyContent.childNodes].forEach((sourceNode) => appendNodeToPages(sourceNode));
+
+        const pageText = letterText(pageNumber === 1 ? ':count A4 page' : ':count A4 pages');
+        pageCount.textContent = pageText.replace(':count', String(pageNumber));
+    };
+
+    form.addEventListener('input', () => { void renderPreview(); });
+    form.addEventListener('change', () => { void renderPreview(); });
+    const previewResizeObserver = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width ?? 0;
+        if (Math.abs(width - lastPreviewWidth) > 1) {
+            lastPreviewWidth = width;
+            void renderPreview();
+        }
+    });
+    previewResizeObserver.observe(previewPages);
+    void renderPreview();
 });
 
 const setSlideOverUrl = (dialog, open) => {

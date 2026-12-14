@@ -85,6 +85,20 @@
     @error('body_html') <p class="field-error template-builder-error" role="alert">{{ $message }}</p> @enderror
     @error('footer_html') <p class="field-error template-builder-error" role="alert">{{ $message }}</p> @enderror
 
+    @php($memberDataFieldLabels = [
+        'employee_no' => 'Employee number',
+        'job_title' => 'Job title',
+        'department' => 'Department',
+        'probation_end_date' => 'Probation end date',
+        'join_date' => 'Join date',
+        'gender' => 'Gender',
+        'marital_status' => 'Marital status',
+        'home_address' => 'Home address',
+        'last_working_date' => 'Last working date',
+        'phone_number' => 'Phone number',
+        'identification_number' => 'Identification number',
+    ])
+
     <div class="template-builder-grid">
         <section class="template-editor-card" aria-label="{{ __('Template builder') }}">
             <div class="template-builder-tabs" role="tablist" aria-label="{{ __('Template sections') }}">
@@ -107,19 +121,7 @@
                     <label class="sr-only" for="template-member-data-field">{{ __('Choose a member data field') }}</label>
                     <select class="form-input" id="template-member-data-field" data-member-data-field-select>
                         <option value="">{{ __('Choose a member data field') }}</option>
-                        @foreach ([
-                            'employee_no' => 'Employee number',
-                            'job_title' => 'Job title',
-                            'department' => 'Department',
-                            'probation_end_date' => 'Probation end date',
-                            'join_date' => 'Join date',
-                            'gender' => 'Gender',
-                            'marital_status' => 'Marital status',
-                            'home_address' => 'Home address',
-                            'last_working_date' => 'Last working date',
-                            'phone_number' => 'Phone number',
-                            'identification_number' => 'Identification number',
-                        ] as $key => $label)
+                        @foreach ($memberDataFieldLabels as $key => $label)
                             <option value="{{ $key }}">{{ __($label) }}</option>
                         @endforeach
                     </select>
@@ -230,10 +232,18 @@
                             </select>
                         </label>
                         <span class="template-toolbar-divider" aria-hidden="true"></span>
-                        <select class="template-placeholder-select" aria-label="{{ __('Request field to insert') }}" data-template-placeholder-select>
-                            <option value="">{{ __('Insert field…') }}</option>
+                        <select class="template-placeholder-select" aria-label="{{ __('Choose a field to insert or add') }}"
+                            data-template-placeholder-select data-member-data-field-select>
+                            <option value="">{{ __('Choose a field…') }}</option>
+                            <optgroup label="{{ __('Add member data') }}">
+                                @foreach ($memberDataFieldLabels as $key => $memberDataFieldLabel)
+                                    <option value="member:{{ $key }}">{{ __($memberDataFieldLabel) }}</option>
+                                @endforeach
+                            </optgroup>
+                            <optgroup label="{{ __('Request fields') }}" data-request-field-options></optgroup>
                         </select>
                         <button type="button" class="template-tool-button" data-insert-template-placeholder>{{ __('Insert') }}</button>
+                        <button type="button" class="secondary-button template-image-button" data-insert-space-between>{{ __('Insert left/right row') }}</button>
                         @if ($section === 'body')
                             <button type="button" class="secondary-button template-image-button" data-insert-aligned-details>{{ __('Insert aligned details') }}</button>
                             <button type="button" class="secondary-button template-image-button" data-insert-template-image>{{ __('Insert image') }}</button>

@@ -88,7 +88,7 @@ const sanitizeEditorHtml = (html) => {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     let imageCount = 0;
 
-    const copyNode = (node, insideAlignedDetailsTable = false) => {
+    const copyNode = (node, insideLayoutTable = false) => {
         if (node.nodeType === Node.TEXT_NODE) {
             return document.createTextNode(node.textContent ?? '');
         }
@@ -102,10 +102,13 @@ const sanitizeEditorHtml = (html) => {
             return null;
         }
 
-        const isAlignedDetailsTable = tag === 'table' && node.classList.contains('letter-details-table');
-        const preserveAlignedDetailsTable = insideAlignedDetailsTable || isAlignedDetailsTable;
+        const layoutTableClass = tag === 'table'
+            ? ['letter-details-table', 'letter-space-between'].find((className) => node.classList.contains(className))
+            : null;
+        const isLayoutTable = layoutTableClass !== undefined && layoutTableClass !== null;
+        const preserveLayoutTable = insideLayoutTable || isLayoutTable;
         const children = [...node.childNodes]
-            .map((child) => copyNode(child, preserveAlignedDetailsTable))
+            .map((child) => copyNode(child, preserveLayoutTable))
             .filter((child) => child !== null);
 
         if (!allowedEditorTags.has(tag)) {
@@ -115,8 +118,8 @@ const sanitizeEditorHtml = (html) => {
         }
 
         const element = document.createElement(tag);
-        if (isAlignedDetailsTable) {
-            element.classList.add('letter-details-table');
+        if (isLayoutTable) {
+            element.classList.add(layoutTableClass);
             element.style.width = '100%';
             element.style.tableLayout = 'fixed';
             element.style.borderCollapse = 'collapse';
@@ -151,7 +154,7 @@ const sanitizeEditorHtml = (html) => {
             element.style.textAlign = alignment;
         }
 
-        if (insideAlignedDetailsTable && (tag === 'th' || tag === 'td')) {
+        if (insideLayoutTable && (tag === 'th' || tag === 'td')) {
             element.style.border = '0';
             element.style.padding = '0';
             element.style.verticalAlign = 'top';
@@ -781,34 +784,41 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     const updatePlaceholderSelects = () => {
         form.querySelectorAll('[data-template-placeholder-select]').forEach((select) => {
             const currentValue = select.value;
-            select.replaceChildren(new Option(letterText('Insert field…'), ''));
+            const requestFieldOptions = select.querySelector('[data-request-field-options]');
+            if (!(requestFieldOptions instanceof HTMLOptGroupElement)) {
+                console.error('Template field selector is missing its request fields group.');
+                return;
+            }
+            requestFieldOptions.replaceChildren();
             fields.forEach((field) => {
                 if (!field.key) {
                     return;
                 }
-                select.add(new Option(`${field.label || field.key} · {{${field.key}}}`, field.key));
+                requestFieldOptions.append(new Option(`${field.label || field.key} · {{${field.key}}}`, `field:${field.key}`));
             });
-            if (fields.some((field) => field.key === currentValue)) {
+            if (fields.some((field) => `field:${field.key}` === currentValue)) {
                 select.value = currentValue;
+            } else {
+                select.value = '';
             }
         });
     };
 
     const updateMemberDataOptions = () => {
-        const memberFieldSelect = form.querySelector('[data-member-data-field-select]');
-        if (!(memberFieldSelect instanceof HTMLSelectElement)) {
-            return;
-        }
-
         const existingKeys = new Set(
             [...fieldList.querySelectorAll('[data-field-key]')]
                 .map((input) => input.value.trim())
                 .filter(Boolean),
         );
-        [...memberFieldSelect.options].forEach((option) => {
-            if (option.value) {
-                option.disabled = existingKeys.has(option.value);
+        form.querySelectorAll('[data-member-data-field-select]').forEach((memberFieldSelect) => {
+            if (!(memberFieldSelect instanceof HTMLSelectElement)) {
+                return;
             }
+            [...memberFieldSelect.options].forEach((option) => {
+                if (option.value.startsWith('member:')) {
+                    option.disabled = existingKeys.has(option.value.slice('member:'.length));
+                }
+            });
         });
     };
 
@@ -1115,6 +1125,29 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
 
         table.append(body);
+        return table;
+    };
+
+    const createSpaceBetweenTable = (selectedContent = null) => {
+        const table = document.createElement('table');
+        table.className = 'letter-space-between';
+        table.style.width = '100%';
+        table.style.tableLayout = 'fixed';
+        table.style.borderCollapse = 'collapse';
+
+        const row = table.createTBody().insertRow();
+        const leftCell = row.insertCell();
+        leftCell.style.width = '50%';
+        const rightCell = row.insertCell();
+        rightCell.style.width = '50%';
+
+        if (selectedContent) {
+            leftCell.append(selectedContent);
+        } else {
+            leftCell.append(document.createElement('br'));
+        }
+        rightCell.append(document.createElement('br'));
+
         return table;
     };
 
@@ -1675,25 +1708,28 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
     });
 
-    form.querySelector('[data-member-data-field-select]')?.addEventListener('change', () => {
-        const memberFieldSelect = form.querySelector('[data-member-data-field-select]');
-        if (!(memberFieldSelect instanceof HTMLSelectElement)) {
-            return;
-        }
+    form.querySelectorAll('[data-member-data-field-select]').forEach((memberFieldSelect) => {
+        memberFieldSelect.addEventListener('change', () => {
+            if (!memberFieldSelect.value.startsWith('member:')) {
+                return;
+            }
+            const memberDataField = memberDataFieldByKey.get(memberFieldSelect.value.slice('member:'.length));
+            if (!memberDataField || fields.some((field) => field.key === memberDataField.key)) {
+                memberFieldSelect.value = '';
+                return;
+            }
 
-        const memberDataField = memberDataFieldByKey.get(memberFieldSelect.value);
-        if (!memberDataField || fields.some((field) => field.key === memberDataField.key)) {
-            return;
-        }
-
-        addFieldRow({
-            ...memberDataField,
-            label: letterText(memberDataField.label),
-            required: true,
+            addFieldRow({
+                ...memberDataField,
+                label: letterText(memberDataField.label),
+                required: true,
+            });
+            memberFieldSelect.value = '';
+            syncFields();
+            if (!form.querySelector('[data-template-panel="fields"]')?.hidden) {
+                fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
+            }
         });
-        memberFieldSelect.value = '';
-        syncFields();
-        fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
     });
 
     form.querySelectorAll('[data-template-tab]').forEach((tab) => {
@@ -1794,6 +1830,40 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     });
 
+    form.querySelectorAll('[data-insert-space-between]').forEach((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        button.addEventListener('click', () => {
+            const panel = button.closest('[data-template-panel]');
+            const editor = panel?.querySelector('[data-template-editor]');
+            if (!(editor instanceof HTMLElement)) {
+                console.error('The selected template editor is missing.');
+                return;
+            }
+
+            activeEditor = editor;
+            restoreEditorSelection(editor);
+            const selection = window.getSelection();
+            const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+            const hasSelection = selectedRange !== null && !selectedRange.collapsed;
+            const table = createSpaceBetweenTable(hasSelection ? selectedRange.cloneContents() : null);
+            insertNodeAtSelection(editor, table);
+
+            const focusCell = table.rows[0]?.cells[hasSelection ? 1 : 0];
+            if (focusCell) {
+                const range = document.createRange();
+                range.selectNodeContents(focusCell);
+                range.collapse(false);
+                const selection = window.getSelection();
+                selection?.removeAllRanges();
+                selection?.addRange(range);
+                saveEditorSelection(editor);
+            }
+
+            updateHiddenSection(editor);
+            updatePreview();
+        });
+    });
+
     form.querySelectorAll('[data-template-font-family], [data-template-font-size]').forEach((control) => {
         control.addEventListener('change', () => {
             const panel = control.closest('[data-template-panel]');
@@ -1813,11 +1883,13 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         button.addEventListener('click', () => {
             const panel = button.closest('[data-template-panel]');
             const select = panel?.querySelector('[data-template-placeholder-select]');
-            if (!(activeEditor instanceof HTMLElement) || !(select instanceof HTMLSelectElement) || !select.value) {
+            if (!(activeEditor instanceof HTMLElement)
+                || !(select instanceof HTMLSelectElement)
+                || !select.value.startsWith('field:')) {
                 setFeedback(letterText('Add and select a request field before inserting a placeholder.'), true);
                 return;
             }
-            insertNodeAtSelection(activeEditor, document.createTextNode(`{{${select.value}}}`));
+            insertNodeAtSelection(activeEditor, document.createTextNode(`{{${select.value.slice('field:'.length)}}}`));
             updateHiddenSection(activeEditor);
             updatePreview();
             setFeedback('');
