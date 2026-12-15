@@ -391,6 +391,14 @@ final class LetterTemplateContent
 
                             continue;
                         }
+                    } elseif ($tag === 'li'
+                        && \in_array($name, [
+                            'data-letter-marker-bold',
+                            'data-letter-marker-italic',
+                            'data-letter-marker-underline',
+                        ], true)
+                        && $value === 'true') {
+                        continue;
                     } elseif ($tag === 'table' && $name === 'class'
                         && \in_array($value, ['letter-details-table', 'letter-space-between', 'letter-template-table'], true)) {
                         continue;

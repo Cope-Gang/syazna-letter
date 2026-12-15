@@ -5,6 +5,20 @@
     @if ($formMethod !== 'POST')
         @method($formMethod)
     @endif
+    @php
+        $storedTemplateScope = $template->scope ?? 'organization';
+        $defaultTemplateScope = $storedTemplateScope === 'sub_organization'
+            ? ($template->sub_organization_id ?? 'organization')
+            : $storedTemplateScope;
+        if ($defaultTemplateScope === 'all') {
+            $defaultTemplateScope = 'organization';
+        }
+        $selectedTemplateScope = old('scope', $defaultTemplateScope);
+        $templateScopeOptions = ['organization', ...$subOrganizations->pluck('id')->all()];
+        if (! in_array($selectedTemplateScope, $templateScopeOptions, true)) {
+            $selectedTemplateScope = $defaultTemplateScope;
+        }
+    @endphp
     <section class="template-details-card" aria-labelledby="template-details-title">
         <div class="template-details-heading">
             <div>
@@ -22,10 +36,9 @@
             <div class="form-field">
                 <label for="template-scope">{{ __('Template scope') }}</label>
                 <select class="form-input" id="template-scope" name="scope" required>
-                    <option value="all" @selected(old('scope', $template->scope ?? 'all') === 'all')>{{ __('All of :organization', ['organization' => $identity['organization']['name']]) }}</option>
-                    <option value="organization" @selected(old('scope', $template->scope ?? 'all') === 'organization')>{{ __('Only :organization', ['organization' => $identity['organization']['name']]) }}</option>
+                    <option value="organization" @selected($selectedTemplateScope === 'organization')>{{ $identity['organization']['name'] }}</option>
                     @foreach ($subOrganizations as $subOrganization)
-                        <option value="{{ $subOrganization->id }}" @selected(old('scope', $template->sub_organization_id ?? 'all') === $subOrganization->id)>
+                        <option value="{{ $subOrganization->id }}" @selected($selectedTemplateScope === $subOrganization->id)>
                             {{ $subOrganization->name }}{{ $subOrganization->status === 'active' ? '' : ' ('.__('Inactive').')' }}
                         </option>
                     @endforeach
@@ -208,14 +221,14 @@
                         <button type="button" class="template-tool-button" data-template-format="italic" aria-label="{{ __('Italic') }}" title="{{ __('Italic') }}"><em>I</em></button>
                         <button type="button" class="template-tool-button" data-template-format="underline" aria-label="{{ __('Underline') }}" title="{{ __('Underline') }}"><u>U</u></button>
                         <span class="template-toolbar-divider" aria-hidden="true"></span>
-                        <button type="button" class="template-tool-button" data-template-align="left" aria-label="{{ __('Align left') }}" title="{{ __('Align left') }}">{{ __('Left') }}</button>
-                        <button type="button" class="template-tool-button" data-template-align="center" aria-label="{{ __('Align center') }}" title="{{ __('Align center') }}">{{ __('Center') }}</button>
-                        <button type="button" class="template-tool-button" data-template-align="right" aria-label="{{ __('Align right') }}" title="{{ __('Align right') }}">{{ __('Right') }}</button>
-                        <button type="button" class="template-tool-button" data-template-align="justify" aria-label="{{ __('Justify text') }}" title="{{ __('Justify text') }}">{{ __('Justify') }}</button>
-                        <button type="button" class="template-tool-button" data-template-format="insertUnorderedList" aria-label="{{ __('Bulleted list') }}" title="{{ __('Bulleted list') }}">{{ __('List') }}</button>
-                        <button type="button" class="template-tool-button" data-template-format="insertOrderedList" aria-label="{{ __('Numbered list') }}" title="{{ __('Numbered list') }}">{{ __('Numbered') }}</button>
-                        <button type="button" class="template-tool-button" data-template-format="outdent" aria-label="{{ __('Decrease indentation') }}" title="{{ __('Decrease indentation') }}">{{ __('Outdent') }}</button>
-                        <button type="button" class="template-tool-button" data-template-format="indent" aria-label="{{ __('Increase indentation') }}" title="{{ __('Increase indentation') }}">{{ __('Indent') }}</button>
+                        <button type="button" class="template-tool-button" data-template-align="left" aria-label="{{ __('Align left') }}" title="{{ __('Align left') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h14M3 8h9M3 12h14M3 16h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-align="center" aria-label="{{ __('Align center') }}" title="{{ __('Align center') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h14M5 8h10M3 12h14M5 16h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-align="right" aria-label="{{ __('Align right') }}" title="{{ __('Align right') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h14M8 8h9M3 12h14M8 16h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-align="justify" aria-label="{{ __('Justify text') }}" title="{{ __('Justify text') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h14M3 8h14M3 12h14M3 16h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-format="insertUnorderedList" aria-label="{{ __('Bulleted list') }}" title="{{ __('Bulleted list') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><circle cx="4" cy="5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="15" r="1" fill="currentColor"/><path d="M8 5h9M8 10h9M8 15h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-format="insertOrderedList" aria-label="{{ __('Numbered list') }}" title="{{ __('Numbered list') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4.5h2v2M3 6.5h2M3 10h2v2M3 12h2M3 15.5h2v2H3m5-13h9M8 10h9M8 16h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-format="outdent" aria-label="{{ __('Decrease indentation') }}" title="{{ __('Decrease indentation') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M9 4h8M9 8h8M9 12h8M9 16h8M6 7l-3 3 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-format="indent" aria-label="{{ __('Increase indentation') }}" title="{{ __('Increase indentation') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M9 4h8M9 8h8M9 12h8M9 16h8M3 7l3 3-3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                         <span class="template-toolbar-divider" aria-hidden="true"></span>
                         <label class="template-font-control">
                             {{ __('Font') }}
@@ -238,6 +251,11 @@
                             </select>
                         </label>
                         <span class="template-toolbar-divider" aria-hidden="true"></span>
+                        <button type="button" class="secondary-button template-image-button" data-insert-space-between aria-label="{{ __('Insert left/right row') }}" title="{{ __('Insert left/right row') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h5v12H3zM12 4h5v12h-5zM4.5 7h2M4.5 10h2M4.5 13h2M13.5 7h2M13.5 10h2M13.5 13h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        @if ($section === 'body')
+                            <button type="button" class="secondary-button template-image-button" data-insert-template-table aria-label="{{ __('Insert table') }}" title="{{ __('Insert table') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><rect x="3" y="4" width="14" height="12" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M3 8h14M3 12h14M8 4v12M13 4v12" stroke="currentColor" stroke-width="1.3"/></svg></button>
+                            <button type="button" class="secondary-button template-image-button" data-insert-template-image aria-label="{{ __('Insert image') }}" title="{{ __('Insert image') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" stroke="currentColor" stroke-width="1.5"/><circle cx="7" cy="8" r="1.5" stroke="currentColor" stroke-width="1.3"/><path d="m4 14 4-4 3 3 2-2 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        @endif
                         <select class="template-placeholder-select" aria-label="{{ __('Choose a field to insert or add') }}"
                             data-template-placeholder-select data-member-data-field-select>
                             <option value="">{{ __('Choose a field…') }}</option>
@@ -251,12 +269,7 @@
                                 <option value="system:reference_number">{{ __('Reference number') }} · {{ __('automatic') }}</option>
                             </optgroup>
                         </select>
-                        <button type="button" class="template-tool-button" data-insert-template-placeholder>{{ __('Insert') }}</button>
-                        <button type="button" class="secondary-button template-image-button" data-insert-space-between>{{ __('Insert left/right row') }}</button>
-                        @if ($section === 'body')
-                            <button type="button" class="secondary-button template-image-button" data-insert-template-table>{{ __('Insert table') }}</button>
-                            <button type="button" class="secondary-button template-image-button" data-insert-template-image>{{ __('Insert image') }}</button>
-                        @endif
+                        <button type="button" class="template-tool-button" data-insert-template-placeholder aria-label="{{ __('Insert') }}" title="{{ __('Insert') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
                     </div>
                     <div class="template-rich-editor"
                         contenteditable="true"

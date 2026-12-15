@@ -552,7 +552,7 @@ class TemplateController extends Controller
             'scope' => [
                 'required',
                 'string',
-                Rule::in(app(SubOrganizationCatalog::class)->templateScopeValues($subOrganizations)),
+                Rule::in(app(SubOrganizationCatalog::class)->selectionValues($subOrganizations)),
             ],
             'letter_type_id' => [
                 'required',

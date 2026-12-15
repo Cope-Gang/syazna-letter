@@ -636,6 +636,8 @@ class ExampleTest extends TestCase
             .'<table class="letter-space-between"><tbody><tr><td>Left</td>'
             .'<td style="text-align:right">Right</td></tr></tbody></table>'
             .'<ul><li>Bullet item</li></ul><ol><li>Numbered item</li></ol>'
+            .'<ol><li data-letter-marker-bold="true" data-letter-marker-italic="true" '
+            .'data-letter-marker-underline="true" data-letter-marker-invalid="true">Styled numbered item</li></ol>'
             .'<table class="letter-template-table"><tbody><tr><td>Cell</td></tr></tbody></table>';
 
         $sanitizedHtml = $content->sanitizeHtml($html);
@@ -645,6 +647,10 @@ class ExampleTest extends TestCase
         $this->assertStringContainsString('class="letter-template-table"', $sanitizedHtml);
         $this->assertStringContainsString('<ul><li>Bullet item</li></ul>', $sanitizedHtml);
         $this->assertStringContainsString('<ol><li>Numbered item</li></ol>', $sanitizedHtml);
+        $this->assertStringContainsString('data-letter-marker-bold="true"', $sanitizedHtml);
+        $this->assertStringContainsString('data-letter-marker-italic="true"', $sanitizedHtml);
+        $this->assertStringContainsString('data-letter-marker-underline="true"', $sanitizedHtml);
+        $this->assertStringNotContainsString('data-letter-marker-invalid', $sanitizedHtml);
         $this->assertStringContainsString('style="text-align:right"', $sanitizedHtml);
     }
 
@@ -939,6 +945,8 @@ class ExampleTest extends TestCase
             ->assertSee('name="letter_type_id"', false)
             ->assertSee('Choose a letter type')
             ->assertSee('value="Times New Roman" selected', false)
+            ->assertSee('value="organization" selected', false)
+            ->assertDontSee('<option value="all"', false)
             ->assertSee('data-template-align="left"', false)
             ->assertSee('data-template-align="center"', false)
             ->assertSee('data-template-align="right"', false)
@@ -961,7 +969,7 @@ class ExampleTest extends TestCase
         $this->post('/templates', [
             'title' => 'Employment confirmation',
             'description' => 'Confirmation letter',
-            'scope' => 'all',
+            'scope' => 'organization',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -1011,7 +1019,7 @@ class ExampleTest extends TestCase
         $this->post('/templates', [
             'title' => 'Invalid placeholder template',
             'description' => '',
-            'scope' => 'all',
+            'scope' => 'organization',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -1051,7 +1059,7 @@ class ExampleTest extends TestCase
         $this->saveTemplateWithoutBody('POST', route('templates.store'), [
             'title' => 'Chunked template',
             'description' => '',
-            'scope' => 'all',
+            'scope' => 'organization',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -1085,7 +1093,7 @@ class ExampleTest extends TestCase
         $this->saveTemplateWithoutBody('PUT', route('templates.update', $template->getKey()), [
             'title' => 'Chunked template with image',
             'description' => '',
-            'scope' => 'all',
+            'scope' => 'organization',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -1141,7 +1149,7 @@ class ExampleTest extends TestCase
         $this->put(route('templates.update', $templateId), [
             'title' => 'Updated letterhead',
             'description' => '',
-            'scope' => 'all',
+            'scope' => 'organization',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => '',
@@ -2695,8 +2703,9 @@ class ExampleTest extends TestCase
         $this->get('/templates/create')
             ->assertOk()
             ->assertSee('name="scope"', false)
-            ->assertSee('All of Letter Test Organization')
-            ->assertSee('Only Letter Test Organization')
+            ->assertSee('value="organization" selected', false)
+            ->assertDontSee('<option value="all"', false)
+            ->assertSee('Letter Test Organization')
             ->assertSee('Subsidiary A')
             ->assertSee('Subsidiary B');
 
@@ -2719,7 +2728,7 @@ class ExampleTest extends TestCase
         $this->assertSame('sub_organization', $subsidiaryTemplate->getAttribute('scope'));
         $this->assertSame($subsidiaryA, $version->sub_organization_id);
 
-        $this->post('/templates', [
+        $this->from('/templates/create')->post('/templates', [
             'title' => 'All-scope created template',
             'scope' => 'all',
             'letter_type_id' => 'offer',
@@ -2727,12 +2736,11 @@ class ExampleTest extends TestCase
                 ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
             ], JSON_THROW_ON_ERROR),
             'body_html' => '<p>All-scope template</p>',
-        ])->assertRedirect(route('templates.index'));
-        $allScopeCreatedTemplate = LetterTemplate::query()
-            ->where('title', 'All-scope created template')
-            ->firstOrFail();
-        $this->assertSame('all', $allScopeCreatedTemplate->getAttribute('scope'));
-        $this->assertNull($allScopeCreatedTemplate->getAttribute('sub_organization_id'));
+        ])->assertRedirect('/templates/create')
+            ->assertSessionHasErrors('scope');
+        $this->assertDatabaseMissing('letter_templates', [
+            'title' => 'All-scope created template',
+        ], 'letter');
 
         $otherOrganizationId = $this->createOrganization('foreign-subsidiary-scope-test');
         $foreignSubsidiary = $this->createSubOrganization($otherOrganizationId, 'Foreign subsidiary');
@@ -2754,6 +2762,10 @@ class ExampleTest extends TestCase
         DB::connection('letter')->table('letter_templates')
             ->where('id', $allScopeTemplateId)
             ->update(['title' => 'All-scope template']);
+        $this->get(route('templates.edit', $allScopeTemplateId))
+            ->assertOk()
+            ->assertSee('value="organization" selected', false)
+            ->assertDontSee('<option value="all"', false);
         [$organizationTemplateId, $organizationVersionId] = $this->createPublishedTemplate($organizationId);
         DB::connection('letter')->table('letter_templates')
             ->where('id', $organizationTemplateId)
@@ -3013,7 +3025,7 @@ class ExampleTest extends TestCase
         $this->from('/templates/create')
             ->post('/templates', [
                 'title' => 'Must not use an inactive type',
-                'scope' => 'all',
+                'scope' => 'organization',
                 'letter_type_id' => 'offer',
                 'fields_json' => '[]',
                 'body_html' => '<p>Draft content</p>',
@@ -3311,7 +3323,7 @@ class ExampleTest extends TestCase
         $this->from(route('templates.create'))
             ->post('/templates', [
                 'title' => 'Missing recipient field',
-                'scope' => 'all',
+                'scope' => 'organization',
                 'letter_type_id' => 'offer',
                 'fields_json' => '[]',
             ])
@@ -3321,7 +3333,7 @@ class ExampleTest extends TestCase
         $this->post('/templates', [
             'title' => 'Offer of employment',
             'description' => 'Draft for new hires.',
-            'scope' => 'all',
+            'scope' => 'organization',
             'letter_type_id' => 'offer',
             'category' => 'employment',
             'tag' => 'Onboarding',

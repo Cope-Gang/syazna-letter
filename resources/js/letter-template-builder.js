@@ -6,6 +6,11 @@ const allowedEditorTags = new Set([
     'blockquote', 'hr', 'sub', 'sup', 'img',
 ]);
 
+const orderedListMarkerAttributes = [
+    { attribute: 'data-letter-marker-bold', isStyled: (style) => Number.parseInt(style.fontWeight, 10) >= 600 },
+    { attribute: 'data-letter-marker-italic', isStyled: (style) => style.fontStyle !== 'normal' },
+    { attribute: 'data-letter-marker-underline', isStyled: (style) => style.textDecorationLine.split(/\s+/).includes('underline') },
+];
 const dangerousEditorTags = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'form']);
 const imageDataPattern = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 const maxImageBytes = 5_000_000;
@@ -123,6 +128,13 @@ const sanitizeEditorHtml = (html) => {
         }
 
         const element = document.createElement(tag);
+        if (tag === 'li') {
+            orderedListMarkerAttributes.forEach(({ attribute }) => {
+                if (node.getAttribute(attribute) === 'true') {
+                    element.setAttribute(attribute, 'true');
+                }
+            });
+        }
         if (isLayoutTable) {
             element.classList.add(tableClass);
             element.style.width = '100%';
@@ -1044,6 +1056,50 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         selection?.addRange(range);
     };
 
+    const syncOrderedListMarkers = (editor) => {
+        editor.querySelectorAll('li').forEach((listItem) => {
+            const textNodes = [];
+            const walker = document.createTreeWalker(listItem, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const textNode = walker.currentNode;
+                if (textNode.textContent?.trim()
+                    && textNode.parentElement?.closest('li') === listItem) {
+                    textNodes.push(textNode);
+                }
+            }
+
+            orderedListMarkerAttributes.forEach(({ attribute, isStyled }) => {
+                const isUniformlyStyled = listItem.parentElement instanceof HTMLOListElement
+                    && textNodes.length > 0
+                    && textNodes.every((textNode) => {
+                        const parent = textNode.parentElement;
+                        if (!(parent instanceof HTMLElement)) {
+                            return false;
+                        }
+                        if (attribute !== 'data-letter-marker-underline') {
+                            return isStyled(window.getComputedStyle(parent));
+                        }
+
+                        for (let element = parent; element instanceof HTMLElement; element = element.parentElement) {
+                            if (isStyled(window.getComputedStyle(element))) {
+                                return true;
+                            }
+                            if (element === listItem) {
+                                break;
+                            }
+                        }
+                        return false;
+                    });
+
+                if (isUniformlyStyled) {
+                    listItem.setAttribute(attribute, 'true');
+                } else {
+                    listItem.removeAttribute(attribute);
+                }
+            });
+        });
+    };
+
     const textAlignmentBlockSelector = 'p, div, li, h1, h2, h3, h4, blockquote, pre, th, td';
     const nearestTextAlignmentBlock = (editor, node) => {
         if (!(node instanceof Node)) {
@@ -1214,6 +1270,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             } else {
                 editor.innerHTML = savedHtml;
             }
+            syncOrderedListMarkers(editor);
             applySectionTypography(editor);
             updateHiddenSection(editor);
         }
@@ -1235,6 +1292,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
         editor.addEventListener('input', () => {
             activeEditor = editor;
+            syncOrderedListMarkers(editor);
             saveEditorSelection(editor);
             updateHiddenSection(editor);
             updatePreview();
@@ -1808,6 +1866,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             }
             restoreEditorSelection(activeEditor);
             document.execCommand(button.dataset.templateFormat, false);
+            syncOrderedListMarkers(activeEditor);
             saveEditorSelection(activeEditor);
             updateHiddenSection(activeEditor);
             updatePreview();
