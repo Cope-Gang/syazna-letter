@@ -6,6 +6,9 @@ use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Models\User;
 use App\Support\LetterTemplateContent;
+use App\Support\LetterEntityCodeResolver;
+use App\Support\LetterPersonCodeGenerator;
+use App\Support\CoreMembershipLetterPersonCode;
 use App\Support\LetterTypeCatalog;
 use App\Support\SystemMaintenanceMode;
 use App\Support\TemplateContentUploadStore;
@@ -258,6 +261,175 @@ class ExampleTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_reference_numbers_are_generated_server_side_and_reused_on_regeneration(): void
+    {
+        Storage::fake('letter-private');
+        $organizationId = $this->createOrganization('fisb');
+        $requester = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($requester, $organizationId);
+        $recipient = User::factory()->create(['name' => 'John Doe', 'status' => 'active']);
+        $this->giveMembership($recipient, $organizationId);
+        $recipientMembershipId = $this->membershipId($recipient, $organizationId);
+        [$templateId, $versionId] = $this->createPublishedTemplate($organizationId);
+        DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $versionId)
+            ->update([
+                'fields' => json_encode([
+                    ['key' => 'recipient_name', 'label' => 'Recipient name', 'type' => 'text', 'required' => true],
+                    ['key' => 'issue_date', 'label' => 'Issue date', 'type' => 'date', 'required' => true],
+                ], JSON_THROW_ON_ERROR),
+                'body_html' => '<p>{{recipient_name}}</p><table class="letter-template-table"><thead><tr><th>Detail</th></tr></thead><tbody><tr><td>Table content</td></tr></tbody></table><ol><li>Numbered content</li></ol><p>{{reference_number}}</p>',
+            ]);
+
+        $this->actingAs($requester)->withSession([
+            'letter.organization_id' => $organizationId,
+            'letter.locale' => 'en',
+        ]);
+        $this->get(route('letter-requests.create', $templateId))
+            ->assertOk()
+            ->assertDontSee('name="field_values[reference_number]"', false)
+            ->assertSee('reference_number', false);
+
+        $this->post(route('letter-requests.store', $templateId), [
+            'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
+            'field_values' => [
+                'recipient_name' => $recipientMembershipId,
+                'issue_date' => '2021-12-31',
+                'reference_number' => 'FORGED',
+            ],
+        ])
+            ->assertRedirect(route('letter-requests.create', $templateId))
+            ->assertSessionHasErrors('field_values');
+        $this->assertSame(0, DB::connection('letter')->table('letter_reference_sequences')->count());
+
+        $this->post(route('letter-requests.store', $templateId), [
+            'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
+            'field_values' => [
+                'recipient_name' => $recipientMembershipId,
+                'issue_date' => '2021-12-31',
+            ],
+        ])->assertRedirect();
+
+        $generatedLetter = DB::connection('letter')->table('generated_letters')->first();
+        $this->assertNotNull($generatedLetter);
+        $this->assertSame('FISB/HR/SW/2021/0001/JD', $generatedLetter->reference_number);
+        $this->assertSame(
+            'JD',
+            DB::connection('core')->table('memberships')->where('id', $recipientMembershipId)->value('letter_person_code'),
+        );
+        $oldPath = $generatedLetter->rendered_document_path;
+        Storage::disk('letter-private')->assertExists($oldPath);
+
+        $this->withSession(['letter.locale' => 'ms'])
+            ->post(route('generated-letters.regenerate', $generatedLetter->id))
+            ->assertRedirect(route('generated-letters.index'));
+
+        $regeneratedLetter = DB::connection('letter')->table('generated_letters')
+            ->where('id', $generatedLetter->id)
+            ->first();
+        $this->assertSame($generatedLetter->reference_number, $regeneratedLetter->reference_number);
+        $this->assertNotSame($oldPath, $regeneratedLetter->rendered_document_path);
+        Storage::disk('letter-private')->assertMissing($oldPath);
+        Storage::disk('letter-private')->assertExists($regeneratedLetter->rendered_document_path);
+        $this->assertSame(1, DB::connection('letter')->table('letter_reference_sequences')->value('current_value'));
+
+        $generateLetter = function (string $issueDate, string $scope) use (
+            $templateId,
+            $versionId,
+            $recipientMembershipId,
+        ): void {
+            $this->post(route('letter-requests.store', $templateId), [
+                'template_version_id' => $versionId,
+                'sub_organization_id' => $scope,
+                'field_values' => [
+                    'recipient_name' => $recipientMembershipId,
+                    'issue_date' => $issueDate,
+                ],
+            ])->assertRedirect();
+        };
+        $generateLetter('2021-12-31', 'organization');
+        $secondOrganizationLetter = DB::connection('letter')->table('generated_letters')
+            ->where('reference_number', 'FISB/HR/SW/2021/0002/JD')
+            ->first();
+        $this->assertSame('FISB/HR/SW/2021/0002/JD', $secondOrganizationLetter->reference_number);
+
+        $subOrganizationId = $this->createSubOrganization($organizationId, 'North Division');
+        DB::connection('core')->table('memberships')
+            ->where('id', $recipientMembershipId)
+            ->update(['sub_organization_id' => $subOrganizationId]);
+        $generateLetter('2021-12-31', $subOrganizationId);
+        $subOrganizationLetter = DB::connection('letter')->table('generated_letters')
+            ->where('sub_organization_id', $subOrganizationId)
+            ->first();
+        $this->assertSame('ND/HR/SW/2021/0001/JD', $subOrganizationLetter->reference_number);
+        $generateLetter('2021-12-31', $subOrganizationId);
+        $subOrganizationLetter = DB::connection('letter')->table('generated_letters')
+            ->where('reference_number', 'ND/HR/SW/2021/0002/JD')
+            ->first();
+        $this->assertSame('ND/HR/SW/2021/0002/JD', $subOrganizationLetter->reference_number);
+
+        DB::connection('core')->table('memberships')
+            ->where('id', $recipientMembershipId)
+            ->update(['sub_organization_id' => null]);
+        $generateLetter('2022-01-01', 'organization');
+        $nextYearLetter = DB::connection('letter')->table('generated_letters')
+            ->where('reference_number', 'like', '%/2022/%')
+            ->first();
+        $this->assertSame('FISB/HR/SW/2022/0001/JD', $nextYearLetter->reference_number);
+        $this->assertSame(3, DB::connection('letter')->table('letter_reference_sequences')->count());
+    }
+
+    public function test_person_and_entity_codes_handle_normalization_and_collisions(): void
+    {
+        $personCodes = app(LetterPersonCodeGenerator::class);
+        $this->assertSame('EMO', $personCodes->generate('Éva-Marie O’Neil', 'MEM-1', static fn (string $code): bool => $code === ''));
+        $this->assertSame('李小', $personCodes->generate('李 小龍', 'MEM-2', static fn (string $code): bool => $code === ''));
+        $this->assertSame(
+            'AS',
+            $personCodes->generate(
+                'Syazna Sulaiman',
+                'MEM-3',
+                static fn (string $code): bool => \in_array($code, ['SS', 'YS'], true),
+            ),
+        );
+
+        $organizationId = $this->createOrganization('north-division');
+        $subOrganizationId = $this->createSubOrganization($organizationId, 'North Division');
+        $entityCodes = app(LetterEntityCodeResolver::class);
+        $this->assertSame('ND', $entityCodes->resolve($organizationId, null));
+        $this->assertSame('NODI', $entityCodes->resolve($organizationId, $subOrganizationId));
+    }
+
+    public function test_person_code_backfill_covers_active_memberships_and_keeps_codes_stable(): void
+    {
+        $organizationId = $this->createOrganization();
+        $firstPerson = User::factory()->create(['name' => 'Syazna Sulaiman', 'status' => 'active']);
+        $secondPerson = User::factory()->create(['name' => 'Syazna Sulaiman', 'status' => 'active']);
+        $inactivePerson = User::factory()->create(['name' => 'Inactive Member', 'status' => 'active']);
+        $this->giveMembership($firstPerson, $organizationId);
+        $this->giveMembership($secondPerson, $organizationId);
+        $this->giveMembership($inactivePerson, $organizationId, status: 'inactive');
+
+        $personCodes = app(CoreMembershipLetterPersonCode::class);
+        $this->assertSame(2, $personCodes->backfillActiveMemberships());
+        $firstMembershipId = $this->membershipId($firstPerson, $organizationId);
+        $secondMembershipId = $this->membershipId($secondPerson, $organizationId);
+        $inactiveMembershipId = $this->membershipId($inactivePerson, $organizationId);
+        $firstCode = DB::connection('core')->table('memberships')->where('id', $firstMembershipId)->value('letter_person_code');
+        $secondCode = DB::connection('core')->table('memberships')->where('id', $secondMembershipId)->value('letter_person_code');
+        $this->assertSame('SS', $firstCode);
+        $this->assertSame('YS', $secondCode);
+        $this->assertNull(DB::connection('core')->table('memberships')->where('id', $inactiveMembershipId)->value('letter_person_code'));
+
+        DB::connection('core')->table('users')->where('id', $firstPerson->getAuthIdentifier())->update(['name' => 'Changed Name']);
+        $this->assertSame($firstCode, $personCodes->ensureForMembership($organizationId, $firstMembershipId));
+        DB::connection('core')->table('memberships')->where('id', $inactiveMembershipId)->update(['status' => 'active']);
+        $this->assertSame(1, $personCodes->backfillActiveMemberships());
+        $this->assertNotNull(DB::connection('core')->table('memberships')->where('id', $inactiveMembershipId)->value('letter_person_code'));
+    }
+
     public function test_template_member_data_fields_are_required_autofilled_and_limited_to_used_placeholders(): void
     {
         Storage::fake('letter-private');
@@ -462,12 +634,17 @@ class ExampleTest extends TestCase
         $content = app(LetterTemplateContent::class);
         $html = '<table class="letter-details-table"><tbody><tr><td>Label</td><td>Value</td></tr></tbody></table>'
             .'<table class="letter-space-between"><tbody><tr><td>Left</td>'
-            .'<td style="text-align:right">Right</td></tr></tbody></table>';
+            .'<td style="text-align:right">Right</td></tr></tbody></table>'
+            .'<ul><li>Bullet item</li></ul><ol><li>Numbered item</li></ol>'
+            .'<table class="letter-template-table"><tbody><tr><td>Cell</td></tr></tbody></table>';
 
         $sanitizedHtml = $content->sanitizeHtml($html);
 
         $this->assertStringContainsString('class="letter-details-table"', $sanitizedHtml);
         $this->assertStringContainsString('class="letter-space-between"', $sanitizedHtml);
+        $this->assertStringContainsString('class="letter-template-table"', $sanitizedHtml);
+        $this->assertStringContainsString('<ul><li>Bullet item</li></ul>', $sanitizedHtml);
+        $this->assertStringContainsString('<ol><li>Numbered item</li></ol>', $sanitizedHtml);
         $this->assertStringContainsString('style="text-align:right"', $sanitizedHtml);
     }
 
@@ -762,6 +939,18 @@ class ExampleTest extends TestCase
             ->assertSee('name="letter_type_id"', false)
             ->assertSee('Choose a letter type')
             ->assertSee('value="Times New Roman" selected', false)
+            ->assertSee('data-template-align="left"', false)
+            ->assertSee('data-template-align="center"', false)
+            ->assertSee('data-template-align="right"', false)
+            ->assertSee('data-template-align="justify"', false)
+            ->assertSee('data-template-format="insertUnorderedList"', false)
+            ->assertSee('data-template-format="insertOrderedList"', false)
+            ->assertSee('data-template-format="indent"', false)
+            ->assertSee('data-template-format="outdent"', false)
+            ->assertSee('data-insert-template-table', false)
+            ->assertSee('Insert table')
+            ->assertDontSee('data-insert-aligned-details', false)
+            ->assertDontSee('Insert aligned details')
             ->assertSee('Letter preview, page 1');
         $templateBuilderResponse->assertSee('data-insert-space-between', false)
             ->assertSee('Insert left/right row');
@@ -2852,6 +3041,7 @@ class ExampleTest extends TestCase
     public function test_organization_settings_page_is_removed_and_organization_management_remains_super_admin_only(): void
     {
         $organizationId = $this->createOrganization();
+        $this->createSubOrganization($organizationId, 'North Division');
         $member = User::factory()->create(['status' => 'active']);
         $this->giveMembership($member, $organizationId);
 
@@ -2875,7 +3065,10 @@ class ExampleTest extends TestCase
         $this->get('/syazna/organizations')
             ->assertOk()
             ->assertSee('Organizations')
-            ->assertSee('Add organization');
+            ->assertSee('Add organization')
+            ->assertSee('Reference code')
+            ->assertSee('LTO')
+            ->assertSee('ND');
     }
 
     public function test_department_management_respects_owner_scope_and_assigned_members(): void
@@ -3532,6 +3725,7 @@ class ExampleTest extends TestCase
             $table->char('template_version_id', 26);
             $table->char('recipient_membership_id', 26)->nullable();
             $table->char('created_by_user_id', 26)->nullable();
+            $table->string('reference_number', 320)->nullable();
             $table->string('recipient_name_snapshot')->nullable();
             $table->longText('recipient_snapshot')->nullable();
             $table->longText('field_values');
@@ -3540,6 +3734,17 @@ class ExampleTest extends TestCase
             $table->char('document_sha256', 64)->nullable();
             $table->timestamp('generated_at');
             $table->timestamp('created_at')->nullable();
+            $table->unique(['organization_id', 'reference_number']);
+        });
+
+        $schema->create('letter_reference_sequences', function (Blueprint $table): void {
+            $table->char('id', 26)->primary();
+            $table->char('organization_id', 26);
+            $table->string('scope_key', 64);
+            $table->unsignedSmallInteger('issue_year');
+            $table->unsignedBigInteger('current_value')->default(0);
+            $table->timestamp('created_at')->nullable();
+            $table->unique(['organization_id', 'scope_key', 'issue_year']);
         });
 
         $schema->create('letter_requests', function (Blueprint $table): void {
@@ -3715,9 +3920,11 @@ class ExampleTest extends TestCase
             $table->string('address_line_1', 255)->nullable();
             $table->string('address_line_2', 255)->nullable();
             $table->string('address_line_3', 255)->nullable();
+            $table->string('letter_person_code', 100)->nullable();
             $table->string('phone_number', 30)->nullable();
             $table->string('status')->default('active');
             $table->timestamps();
+            $table->unique(['organization_id', 'letter_person_code']);
         });
 
         $schema->create('sub_organizations', function (Blueprint $table): void {

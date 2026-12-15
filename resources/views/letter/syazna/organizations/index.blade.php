@@ -40,6 +40,7 @@
                             </div>
                             <p class="organization-management-meta">
                                 <span>{{ $organization->slug }}</span>
+                                <span>{{ __('Reference code') }}: <strong>{{ $organization->letter_entity_code }}</strong></span>
                                 <span>{{ __($organization->plan === 'standalone' ? 'Standalone' : 'Outsourcing') }}</span>
                                 @if ($organization->industry)
                                     <span>{{ $organization->industry }}</span>
@@ -89,6 +90,7 @@
                                     </div>
                                     <p class="organization-management-meta">
                                         <span>{{ $subsidiary->slug }}</span>
+                                        <span>{{ __('Reference code') }}: <strong>{{ $subsidiary->letter_entity_code }}</strong></span>
                                         <span>{{ __($subsidiary->plan === 'standalone' ? 'Standalone' : 'Outsourcing') }}</span>
                                         @if ($subsidiary->industry)
                                             <span>{{ $subsidiary->industry }}</span>

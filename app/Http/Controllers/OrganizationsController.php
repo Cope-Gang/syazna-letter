@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
+use App\Support\LetterEntityCodeResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -10,6 +11,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class OrganizationsController extends Controller
 {
@@ -72,8 +74,11 @@ class OrganizationsController extends Controller
                 ])
                 ->groupBy('sub_organization_id');
         $subsidiariesByOrganization = $subsidiaries->groupBy('organization_id');
+        $entityCodes = app(LetterEntityCodeResolver::class)->allCodes();
 
         foreach ($organizations as $organization) {
+            $organization->letter_entity_code = $entityCodes['organization:'.$organization->id]
+                ?? throw new RuntimeException('An organization is missing its generated reference code.');
             $organization->states = $organizationStates->get($organization->id, collect());
             if ($organization->states->isEmpty() && $stateByCode->has($organization->state_code)) {
                 $organization->states = collect([$stateByCode->get($organization->state_code)]);
@@ -81,7 +86,9 @@ class OrganizationsController extends Controller
 
             $organization->subsidiaries = $subsidiariesByOrganization
                 ->get($organization->id, collect())
-                ->each(function ($subsidiary) use ($subsidiaryStates, $stateByCode): void {
+                ->each(function ($subsidiary) use ($subsidiaryStates, $stateByCode, $entityCodes): void {
+                    $subsidiary->letter_entity_code = $entityCodes['sub_organization:'.$subsidiary->id]
+                        ?? throw new RuntimeException('A subsidiary is missing its generated reference code.');
                     $subsidiary->states = $subsidiaryStates->get($subsidiary->id, collect());
                     if ($subsidiary->states->isEmpty() && $stateByCode->has($subsidiary->state_code ?? null)) {
                         $subsidiary->states = collect([$stateByCode->get($subsidiary->state_code)]);

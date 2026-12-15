@@ -2155,6 +2155,19 @@ a.metric-card:hover {
     text-decoration: none;
 }
 
+.inline-action-form {
+    display: inline;
+    margin-left: 0.5rem;
+}
+
+.inline-action-form button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+
 .text-action:hover {
     text-decoration: underline;
 }
@@ -4511,6 +4524,49 @@ a.metric-card:hover {
     margin: 0 0 0.75rem;
 }
 
+.template-rich-editor ul,
+.template-rich-editor ol {
+    margin: 0 0 0.75rem;
+    padding-left: 1.75em;
+    list-style-position: outside;
+}
+
+.template-rich-editor ul {
+    list-style-type: disc;
+}
+
+.template-rich-editor ol {
+    list-style-type: decimal;
+}
+
+.template-rich-editor blockquote {
+    margin: 0 0 0.75rem 1.75em;
+}
+
+.template-rich-editor ul ul,
+.template-rich-editor ul ol,
+.template-rich-editor ol ul,
+.template-rich-editor ol ol {
+    margin-bottom: 0;
+}
+
+.template-rich-editor .letter-template-table {
+    width: 100%;
+    max-width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    margin: 0 0 0.75rem;
+}
+
+.template-rich-editor .letter-template-table td,
+.template-paper-body .letter-template-table td {
+    min-width: 0;
+    border: 1px solid #cbd2df;
+    padding: 0.35rem;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
 .template-rich-editor .letter-details-table {
     width: 100%;
     table-layout: fixed;
@@ -5006,6 +5062,41 @@ a.metric-card:hover {
     margin: 0 0 0.65rem;
 }
 
+.template-paper-body ul,
+.template-paper-body ol {
+    max-width: 100%;
+    margin: 0 0 0.65rem;
+    padding-left: 1.75em;
+    list-style-position: outside;
+}
+
+.template-paper-body ul {
+    list-style-type: disc;
+}
+
+.template-paper-body ol {
+    list-style-type: decimal;
+}
+
+.template-paper-body blockquote {
+    margin: 0 0 0.65rem 1.75em;
+}
+
+.template-paper-body ul ul,
+.template-paper-body ul ol,
+.template-paper-body ol ul,
+.template-paper-body ol ol {
+    margin-bottom: 0;
+}
+
+.template-paper-body .letter-template-table {
+    width: 100%;
+    max-width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    margin: 0 0 0.65rem;
+}
+
 .template-paper-body .letter-details-table {
     width: 100%;
     table-layout: fixed;
@@ -5091,6 +5182,33 @@ a.metric-card:hover {
     margin-bottom: 1.31cqi;
 }
 
+.letter-request-preview-paper .letter-request-preview-body ul,
+.letter-request-preview-paper .letter-request-preview-body ol {
+    max-width: 100%;
+    margin: 0 0 1.31cqi;
+    padding-left: 4.2cqi;
+    list-style-position: outside;
+}
+
+.letter-request-preview-paper .letter-request-preview-body ul {
+    list-style-type: disc;
+}
+
+.letter-request-preview-paper .letter-request-preview-body ol {
+    list-style-type: decimal;
+}
+
+.letter-request-preview-paper .letter-request-preview-body blockquote {
+    margin: 0 0 1.31cqi 4.2cqi;
+}
+
+.letter-request-preview-paper .letter-request-preview-body ul ul,
+.letter-request-preview-paper .letter-request-preview-body ul ol,
+.letter-request-preview-paper .letter-request-preview-body ol ul,
+.letter-request-preview-paper .letter-request-preview-body ol ol {
+    margin-bottom: 0;
+}
+
 .letter-request-preview-paper .letter-request-preview-body img {
     max-height: none;
     margin: 0.807cqi 0;
@@ -5098,6 +5216,14 @@ a.metric-card:hover {
 
 .letter-request-preview-paper .letter-request-preview-body table {
     margin: 0;
+}
+
+.letter-request-preview-paper .letter-request-preview-body .letter-template-table {
+    width: 100%;
+    max-width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    margin: 0 0 1.31cqi;
 }
 
 .letter-request-preview-paper .letter-request-preview-body th,

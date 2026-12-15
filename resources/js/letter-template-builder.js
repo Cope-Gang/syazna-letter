@@ -1,3 +1,5 @@
+import { paginateTableAcrossPages } from './letter-table-pagination.js';
+
 const allowedEditorTags = new Set([
     'p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li',
     'h1', 'h2', 'h3', 'h4', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
@@ -105,10 +107,10 @@ const sanitizeEditorHtml = (html) => {
             return null;
         }
 
-        const layoutTableClass = tag === 'table'
+        const tableClass = tag === 'table'
             ? ['letter-details-table', 'letter-space-between'].find((className) => node.classList.contains(className))
             : null;
-        const isLayoutTable = layoutTableClass !== undefined && layoutTableClass !== null;
+        const isLayoutTable = tableClass !== undefined && tableClass !== null;
         const preserveLayoutTable = insideLayoutTable || isLayoutTable;
         const children = [...node.childNodes]
             .map((child) => copyNode(child, preserveLayoutTable))
@@ -122,7 +124,13 @@ const sanitizeEditorHtml = (html) => {
 
         const element = document.createElement(tag);
         if (isLayoutTable) {
-            element.classList.add(layoutTableClass);
+            element.classList.add(tableClass);
+            element.style.width = '100%';
+            element.style.tableLayout = 'fixed';
+            element.style.borderCollapse = 'collapse';
+        }
+        if (tag === 'table' && node.classList.contains('letter-template-table')) {
+            element.classList.add('letter-template-table');
             element.style.width = '100%';
             element.style.tableLayout = 'fixed';
             element.style.borderCollapse = 'collapse';
@@ -740,6 +748,23 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 body.replaceChildren();
             }
 
+            if (sourceNode instanceof HTMLTableElement && sourceNode.rows.length > 0) {
+                const tablePage = paginateTableAcrossPages(
+                    sourceNode,
+                    currentPage,
+                    createNextPage,
+                    (page) => page.body,
+                    (table, page) => {
+                        page.body.append(table);
+                        return table;
+                    },
+                );
+                if (tablePage !== null) {
+                    currentPage = tablePage;
+                    return;
+                }
+            }
+
             if ((sourceNode.textContent ?? '').length > 0) {
                 currentPage = paginateTextNode(sourceNode, currentPage, createNextPage);
                 return;
@@ -799,7 +824,8 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 }
                 requestFieldOptions.append(new Option(`${field.label || field.key} · {{${field.key}}}`, `field:${field.key}`));
             });
-            if (fields.some((field) => `field:${field.key}` === currentValue)) {
+            if (currentValue === 'system:reference_number'
+                || fields.some((field) => `field:${field.key}` === currentValue)) {
                 select.value = currentValue;
             } else {
                 select.value = '';
@@ -1110,32 +1136,6 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         selection.addRange(range);
     };
 
-    const createAlignedDetailsTable = () => {
-        const table = document.createElement('table');
-        table.className = 'letter-details-table';
-        table.style.width = '100%';
-        table.style.tableLayout = 'fixed';
-        table.style.borderCollapse = 'collapse';
-
-        const body = document.createElement('tbody');
-        ['NAMA', 'ID STAFF', 'NO. K/P', 'ALAMAT'].forEach((label) => {
-            const row = document.createElement('tr');
-            const labelCell = document.createElement('th');
-            labelCell.scope = 'row';
-            labelCell.style.width = '30%';
-            labelCell.style.textAlign = 'right';
-            labelCell.textContent = `${label}\u00a0:`;
-
-            const valueCell = document.createElement('td');
-            valueCell.append(document.createElement('br'));
-            row.append(labelCell, valueCell);
-            body.append(row);
-        });
-
-        table.append(body);
-        return table;
-    };
-
     const createSpaceBetweenTable = (selectedContent = null) => {
         const table = document.createElement('table');
         table.className = 'letter-space-between';
@@ -1156,6 +1156,28 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         }
         rightCell.append(document.createElement('br'));
 
+        return table;
+    };
+
+    const createTemplateTable = () => {
+        const table = document.createElement('table');
+        table.className = 'letter-template-table';
+        table.style.width = '100%';
+        table.style.tableLayout = 'fixed';
+        table.style.borderCollapse = 'collapse';
+
+        const body = document.createElement('tbody');
+        for (let rowIndex = 0; rowIndex < 3; rowIndex += 1) {
+            const row = document.createElement('tr');
+            for (let columnIndex = 0; columnIndex < 2; columnIndex += 1) {
+                const cell = document.createElement('td');
+                cell.append(document.createElement('br'));
+                row.append(cell);
+            }
+            body.append(row);
+        }
+
+        table.append(body);
         return table;
     };
 
@@ -1718,9 +1740,14 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
     form.querySelectorAll('[data-member-data-field-select]').forEach((memberFieldSelect) => {
         memberFieldSelect.addEventListener('change', () => {
-            const memberFieldKey = memberFieldSelect.value.startsWith('member:')
-                ? memberFieldSelect.value.slice('member:'.length)
-                : memberFieldSelect.value;
+            const selectedValue = memberFieldSelect.value;
+            const isPlaceholderSelect = memberFieldSelect.hasAttribute('data-template-placeholder-select');
+            if (isPlaceholderSelect && !selectedValue.startsWith('member:')) {
+                return;
+            }
+            const memberFieldKey = selectedValue.startsWith('member:')
+                ? selectedValue.slice('member:'.length)
+                : selectedValue;
             if (!memberFieldKey) {
                 return;
             }
@@ -1737,6 +1764,9 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             });
             memberFieldSelect.value = '';
             syncFields();
+            if (isPlaceholderSelect) {
+                memberFieldSelect.value = `field:${memberFieldKey}`;
+            }
             if (!form.querySelector('[data-template-panel="fields"]')?.hidden) {
                 fieldList.lastElementChild?.querySelector('[data-field-label]')?.focus();
             }
@@ -1811,36 +1841,6 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     });
 
-    form.querySelectorAll('[data-insert-aligned-details]').forEach((button) => {
-        button.addEventListener('mousedown', (event) => event.preventDefault());
-        button.addEventListener('click', () => {
-            const panel = button.closest('[data-template-panel]');
-            const editor = panel?.querySelector('[data-template-editor]');
-            if (!(editor instanceof HTMLElement)) {
-                console.error('The letter body editor is missing.');
-                return;
-            }
-
-            activeEditor = editor;
-            const table = createAlignedDetailsTable();
-            insertNodeAtSelection(editor, table);
-
-            const firstValueCell = table.querySelector('td');
-            if (firstValueCell) {
-                const range = document.createRange();
-                range.selectNodeContents(firstValueCell);
-                range.collapse(false);
-                const selection = window.getSelection();
-                selection?.removeAllRanges();
-                selection?.addRange(range);
-                saveEditorSelection(editor);
-            }
-
-            updateHiddenSection(editor);
-            updatePreview();
-        });
-    });
-
     form.querySelectorAll('[data-insert-space-between]').forEach((button) => {
         button.addEventListener('mousedown', (event) => event.preventDefault());
         button.addEventListener('click', () => {
@@ -1875,6 +1875,34 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     });
 
+    form.querySelectorAll('[data-insert-template-table]').forEach((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        button.addEventListener('click', () => {
+            const editor = button.closest('[data-template-panel]')?.querySelector('[data-template-editor]');
+            if (!(editor instanceof HTMLElement)) {
+                console.error('The selected template editor is missing.');
+                return;
+            }
+
+            activeEditor = editor;
+            const table = createTemplateTable();
+            insertNodeAtSelection(editor, table);
+            const firstCell = table.rows[0]?.cells[0];
+            if (firstCell) {
+                const range = document.createRange();
+                range.selectNodeContents(firstCell);
+                range.collapse(false);
+                const selection = window.getSelection();
+                selection?.removeAllRanges();
+                selection?.addRange(range);
+                saveEditorSelection(editor);
+            }
+
+            updateHiddenSection(editor);
+            updatePreview();
+        });
+    });
+
     form.querySelectorAll('[data-template-font-family], [data-template-font-size]').forEach((control) => {
         control.addEventListener('change', () => {
             const panel = control.closest('[data-template-panel]');
@@ -1894,13 +1922,20 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         button.addEventListener('click', () => {
             const panel = button.closest('[data-template-panel]');
             const select = panel?.querySelector('[data-template-placeholder-select]');
-            if (!(activeEditor instanceof HTMLElement)
-                || !(select instanceof HTMLSelectElement)
-                || !select.value.startsWith('field:')) {
-                setFeedback(letterText('Add and select a request field before inserting a placeholder.'), true);
+            if (!(activeEditor instanceof HTMLElement) || !(select instanceof HTMLSelectElement)) {
+                setFeedback(letterText('Choose a field or system value before inserting a placeholder.'), true);
                 return;
             }
-            insertNodeAtSelection(activeEditor, document.createTextNode(`{{${select.value.slice('field:'.length)}}}`));
+            const placeholderKey = select.value.startsWith('field:')
+                ? select.value.slice('field:'.length)
+                : select.value === 'system:reference_number'
+                    ? 'reference_number'
+                    : null;
+            if (!placeholderKey) {
+                setFeedback(letterText('Choose a field or system value before inserting a placeholder.'), true);
+                return;
+            }
+            insertNodeAtSelection(activeEditor, document.createTextNode(`{{${placeholderKey}}}`));
             updateHiddenSection(activeEditor);
             updatePreview();
             setFeedback('');

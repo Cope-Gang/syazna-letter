@@ -213,6 +213,9 @@
                         <button type="button" class="template-tool-button" data-template-align="right" aria-label="{{ __('Align right') }}" title="{{ __('Align right') }}">{{ __('Right') }}</button>
                         <button type="button" class="template-tool-button" data-template-align="justify" aria-label="{{ __('Justify text') }}" title="{{ __('Justify text') }}">{{ __('Justify') }}</button>
                         <button type="button" class="template-tool-button" data-template-format="insertUnorderedList" aria-label="{{ __('Bulleted list') }}" title="{{ __('Bulleted list') }}">{{ __('List') }}</button>
+                        <button type="button" class="template-tool-button" data-template-format="insertOrderedList" aria-label="{{ __('Numbered list') }}" title="{{ __('Numbered list') }}">{{ __('Numbered') }}</button>
+                        <button type="button" class="template-tool-button" data-template-format="outdent" aria-label="{{ __('Decrease indentation') }}" title="{{ __('Decrease indentation') }}">{{ __('Outdent') }}</button>
+                        <button type="button" class="template-tool-button" data-template-format="indent" aria-label="{{ __('Increase indentation') }}" title="{{ __('Increase indentation') }}">{{ __('Indent') }}</button>
                         <span class="template-toolbar-divider" aria-hidden="true"></span>
                         <label class="template-font-control">
                             {{ __('Font') }}
@@ -244,11 +247,14 @@
                                 @endforeach
                             </optgroup>
                             <optgroup label="{{ __('Request fields') }}" data-request-field-options></optgroup>
+                            <optgroup label="{{ __('System values') }}">
+                                <option value="system:reference_number">{{ __('Reference number') }} · {{ __('automatic') }}</option>
+                            </optgroup>
                         </select>
                         <button type="button" class="template-tool-button" data-insert-template-placeholder>{{ __('Insert') }}</button>
                         <button type="button" class="secondary-button template-image-button" data-insert-space-between>{{ __('Insert left/right row') }}</button>
                         @if ($section === 'body')
-                            <button type="button" class="secondary-button template-image-button" data-insert-aligned-details>{{ __('Insert aligned details') }}</button>
+                            <button type="button" class="secondary-button template-image-button" data-insert-template-table>{{ __('Insert table') }}</button>
                             <button type="button" class="secondary-button template-image-button" data-insert-template-image>{{ __('Insert image') }}</button>
                         @endif
                     </div>

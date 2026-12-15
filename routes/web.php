@@ -101,6 +101,9 @@ Route::middleware(['letter.access', 'letter.maintenance'])->group(function () {
     Route::get('/generated-letters/{generatedLetter}/download', [GeneratedLetterController::class, 'download'])
         ->where('generatedLetter', '[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}')
         ->name('generated-letters.download');
+    Route::post('/generated-letters/{generatedLetter}/regenerate', [GeneratedLetterController::class, 'regenerate'])
+        ->where('generatedLetter', '[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}')
+        ->name('generated-letters.regenerate');
 
     Route::get('/templates', [TemplateController::class, 'index'])
         ->middleware('can:viewAny,'.LetterTemplate::class)

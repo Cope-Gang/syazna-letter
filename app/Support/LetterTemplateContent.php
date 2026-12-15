@@ -112,6 +112,11 @@ final class LetterTemplateContent
                     $path => __('Template field keys must be unique.'),
                 ]);
             }
+            if ($field['key'] === 'reference_number') {
+                throw ValidationException::withMessages([
+                    $path => __('The reference number is a system value and cannot be a requester field.'),
+                ]);
+            }
 
             $keys[$field['key']] = true;
             $memberDataSourceKey = self::MEMBER_DATA_FIELD_ALIASES[$field['key']] ?? $field['key'];
@@ -243,7 +248,7 @@ final class LetterTemplateContent
         preg_match_all('/\{\{\s*([a-z][a-z0-9_]{0,49})\s*\}\}/', $html, $matches);
 
         foreach (array_unique($matches[1]) as $placeholder) {
-            if (! isset($definedKeys[$placeholder])) {
+            if (! isset($definedKeys[$placeholder]) && $placeholder !== 'reference_number') {
                 throw ValidationException::withMessages([
                     'body_html' => __('Every {{placeholder}} in the content must match a defined field key.'),
                 ]);
@@ -387,7 +392,7 @@ final class LetterTemplateContent
                             continue;
                         }
                     } elseif ($tag === 'table' && $name === 'class'
-                        && \in_array($value, ['letter-details-table', 'letter-space-between'], true)) {
+                        && \in_array($value, ['letter-details-table', 'letter-space-between', 'letter-template-table'], true)) {
                         continue;
                     } elseif ($tag === 'img' && $name === 'src'
                         && $this->isSafeImageDataUri($value, \in_array($sectionAttribute, ['header_html', 'footer_html'], true))) {

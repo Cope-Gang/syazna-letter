@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
+use App\Support\CoreMembershipLetterPersonCode;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -42,6 +43,10 @@ class MemberManagementController extends Controller
                 $core->table('users')
                     ->where('id', $user->id)
                     ->update(['name' => $validated['name'], 'updated_at' => $now]);
+            }
+
+            if (($membershipData['status'] ?? 'active') === 'active') {
+                app(CoreMembershipLetterPersonCode::class)->ensureForMembership($organizationId, $membershipId);
             }
         });
 
@@ -92,6 +97,7 @@ class MemberManagementController extends Controller
                 'memberships.address_line_1',
                 'memberships.address_line_2',
                 'memberships.address_line_3',
+                'memberships.letter_person_code',
                 'memberships.phone_number',
                 'users.name as user_name',
             ]);
@@ -121,6 +127,10 @@ class MemberManagementController extends Controller
                 $core->table('users')
                     ->where('id', $existing->user_id)
                     ->update(['name' => $validated['name'], 'updated_at' => $now]);
+            }
+
+            if (($membershipData['status'] ?? $existing->status) === 'active') {
+                app(CoreMembershipLetterPersonCode::class)->ensureForMembership($organizationId, $membership);
             }
         });
 

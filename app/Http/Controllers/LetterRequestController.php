@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Support\LetterDocumentRenderer;
+use App\Support\LetterReferenceNumberGenerator;
 use App\Support\LetterTemplateContent;
 use App\Support\LetterTypeCatalog;
 use App\Support\SubOrganizationCatalog;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -321,17 +323,8 @@ class LetterRequestController extends Controller
         $bodyHtml = $content->sanitizeHtml($version->body_html, 'body_html');
         $footerHtml = $content->sanitizeHtml((string) ($version->footer_html ?? ''), 'footer_html');
         $content->assertPublishable($headerHtml.$bodyHtml.$footerHtml, $templateFields);
-        $locale = app()->getLocale();
-        $renderedHeaderHtml = $content->render($headerHtml, $fieldValues, $templateFields, $locale);
-        $renderedBodyHtml = $content->render($bodyHtml, $fieldValues, $templateFields, $locale);
-        $renderedFooterHtml = $content->render($footerHtml, $fieldValues, $templateFields, $locale);
-
         $letter = DB::connection('letter');
-        $pdf = app(LetterDocumentRenderer::class)->renderPdf(
-            $renderedBodyHtml,
-            $renderedHeaderHtml,
-            $renderedFooterHtml,
-        );
+        $usesReferenceNumber = preg_match('/\{\{\s*reference_number\s*\}\}/', $headerHtml.$bodyHtml.$footerHtml) === 1;
         $generatedLetterId = (string) Str::ulid();
         $now = now();
         $recipientName = $fieldValues['recipient_name'];
@@ -339,11 +332,6 @@ class LetterRequestController extends Controller
         $documentStored = false;
 
         try {
-            $documentStored = Storage::disk('letter-private')->put($documentPath, $pdf);
-            if (! $documentStored) {
-                throw new RuntimeException('The generated PDF could not be stored.');
-            }
-
             $letter->transaction(function () use (
                 $letter,
                 $identity,
@@ -356,9 +344,46 @@ class LetterRequestController extends Controller
                 $now,
                 $recipientName,
                 $documentPath,
-                $pdf,
                 $request,
+                $content,
+                $headerHtml,
+                $bodyHtml,
+                $footerHtml,
+                $templateFields,
+                $fields,
+                $usesReferenceNumber,
+                $recipient,
+                &$documentStored,
             ): void {
+                $renderValues = $fieldValues;
+                $referenceNumber = null;
+                if ($usesReferenceNumber) {
+                    $referenceNumber = app(LetterReferenceNumberGenerator::class)->generate(
+                        $identity['organization']['id'],
+                        $recipientMembershipId,
+                        $recipient->sub_organization_id === null ? null : (string) $recipient->sub_organization_id,
+                        $this->issueYear($fields, $fieldValues, CarbonImmutable::instance($now)),
+                    );
+                    $renderValues['reference_number'] = $this->formatReferenceNumber(
+                        $referenceNumber,
+                        app()->getLocale(),
+                    );
+                }
+
+                $locale = app()->getLocale();
+                $renderedHeaderHtml = $content->render($headerHtml, $renderValues, $templateFields, $locale);
+                $renderedBodyHtml = $content->render($bodyHtml, $renderValues, $templateFields, $locale);
+                $renderedFooterHtml = $content->render($footerHtml, $renderValues, $templateFields, $locale);
+                $pdf = app(LetterDocumentRenderer::class)->renderPdf(
+                    $renderedBodyHtml,
+                    $renderedHeaderHtml,
+                    $renderedFooterHtml,
+                );
+                $documentStored = Storage::disk('letter-private')->put($documentPath, $pdf);
+                if (! $documentStored) {
+                    throw new RuntimeException('The generated PDF could not be stored.');
+                }
+
                 $letter->table('generated_letters')->insert([
                     'id' => $generatedLetterId,
                     'organization_id' => $identity['organization']['id'],
@@ -371,12 +396,26 @@ class LetterRequestController extends Controller
                     'recipient_name_snapshot' => $recipientName,
                     'recipient_snapshot' => null,
                     'field_values' => json_encode($fieldValues, JSON_THROW_ON_ERROR),
+                    'reference_number' => $referenceNumber,
                     'output_format' => 'pdf',
                     'rendered_document_path' => $documentPath,
                     'document_sha256' => hash('sha256', $pdf),
                     'generated_at' => $now,
                     'created_at' => $now,
                 ]);
+
+                $auditChanges = [
+                    'template_title' => $letterTemplate->getAttribute('title'),
+                    'template_id' => $letterTemplate->getKey(),
+                    'template_version_id' => $version->id,
+                    'version_no' => $version->version_no,
+                    'recipient_membership_id' => $recipientMembershipId,
+                    'recipient_name' => $recipientName,
+                    'output_format' => 'pdf',
+                ];
+                if ($referenceNumber !== null) {
+                    $auditChanges['reference_number'] = $referenceNumber;
+                }
 
                 AuditLog::query()->create([
                     'organization_id' => $identity['organization']['id'],
@@ -385,15 +424,7 @@ class LetterRequestController extends Controller
                     'action' => 'generated_letter.created',
                     'subject_type' => 'generated_letter',
                     'subject_id' => $generatedLetterId,
-                    'changes' => [
-                        'template_title' => $letterTemplate->getAttribute('title'),
-                        'template_id' => $letterTemplate->getKey(),
-                        'template_version_id' => $version->id,
-                        'version_no' => $version->version_no,
-                        'recipient_membership_id' => $recipientMembershipId,
-                        'recipient_name' => $recipientName,
-                        'output_format' => 'pdf',
-                    ],
+                    'changes' => $auditChanges,
                     'ip_address' => $request->ip(),
                     'created_at' => $now,
                 ]);
@@ -458,6 +489,7 @@ class LetterRequestController extends Controller
             ->where('users.status', 'active')
             ->first([
                 'memberships.id as membership_id',
+                'memberships.sub_organization_id',
                 'users.name',
                 'memberships.employee_no',
                 DB::raw('COALESCE(job_titles.name, memberships.job_title) as job_title'),
@@ -514,5 +546,36 @@ class LetterRequestController extends Controller
         }
 
         return $values;
+    }
+
+    /**
+     * @param  list<array{key: string, label: string, type: string, required: bool}>  $fields
+     * @param  array<string, string>  $values
+     */
+    private function issueYear(array $fields, array $values, CarbonImmutable $fallback): int
+    {
+        $fieldTypes = array_column($fields, 'type', 'key');
+        foreach (['issue_date', 'letter_date'] as $dateKey) {
+            $dateValue = $values[$dateKey] ?? null;
+            if (($fieldTypes[$dateKey] ?? null) !== 'date' || ! \is_string($dateValue) || $dateValue === '') {
+                continue;
+            }
+
+            $issueDate = CarbonImmutable::createFromFormat('!Y-m-d', $dateValue);
+            if ($issueDate === false || $issueDate->format('Y-m-d') !== $dateValue) {
+                throw new \LogicException('Validated issue dates must use the Y-m-d format.');
+            }
+
+            return (int) $issueDate->format('Y');
+        }
+
+        return (int) $fallback->format('Y');
+    }
+
+    private function formatReferenceNumber(string $referenceNumber, string $locale): string
+    {
+        $label = $locale === 'ms' ? 'Ruj. Kami: ' : 'Our Ref.: ';
+
+        return $label.$referenceNumber;
     }
 }

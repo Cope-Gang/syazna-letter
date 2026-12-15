@@ -18,6 +18,7 @@
     action="{{ route('letter-requests.store', $letterTemplate->id) }}"
     data-live-letter-preview
     data-letter-preview-locale="{{ app()->getLocale() }}"
+    data-reference-preview-value="{{ app()->getLocale() === 'ms' ? 'Ruj. Kami: ' : 'Our Ref.: ' }}{{ __('Assigned when generated') }}"
     @if ($recipientDataFields !== [])
         data-recipient-data-url="{{ route('letter-requests.recipient-data', $letterTemplate->id) }}"
         data-template-version-id="{{ $version->id }}"

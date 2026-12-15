@@ -142,6 +142,7 @@ class WorkspaceController extends Controller
                     'memberships.address_line_1',
                     'memberships.address_line_2',
                     'memberships.address_line_3',
+                    'memberships.letter_person_code',
                     'memberships.phone_number',
                     'users.name',
                     'users.email',

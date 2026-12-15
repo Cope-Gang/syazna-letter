@@ -1,4 +1,5 @@
 import './letter-template-builder.js';
+import { paginateTableAcrossPages } from './letter-table-pagination.js';
 
 const letterText = (key) => window.letterStrings?.[key] ?? key;
 const dashboardLayout = document.querySelector('.dashboard-layout');
@@ -450,7 +451,10 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
                 const value = values.get(match[1]) ?? '';
                 const placeholder = document.createElement('span');
                 placeholder.className = 'letter-request-preview-value';
-                placeholder.textContent = value || fieldLabels.get(match[1]) || match[1];
+                placeholder.textContent = value
+                    || (match[1] === 'reference_number' ? form.dataset.referencePreviewValue : null)
+                    || fieldLabels.get(match[1])
+                    || match[1];
                 placeholder.classList.toggle('is-empty', !value);
                 replacement.append(placeholder);
                 lastIndex = placeholderPattern.lastIndex;
@@ -774,6 +778,24 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
                     return;
                 }
                 body.replaceChildren();
+            }
+
+            if (sourceNode instanceof HTMLTableElement && sourceNode.rows.length > 0) {
+                const tablePage = paginateTableAcrossPages(
+                    sourceNode,
+                    currentPage,
+                    createNextPage,
+                    (page) => page.body,
+                    (table, page) => {
+                        const mount = wrapNode(table, wrappers);
+                        page.body.append(mount);
+                        return mount;
+                    },
+                );
+                if (tablePage !== null) {
+                    currentPage = tablePage;
+                    return;
+                }
             }
 
             if ((sourceNode.textContent ?? '').length > 0) {

@@ -2,14 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AuditLog;
+use App\Support\LetterDocumentRenderer;
+use App\Support\LetterReferenceNumberGenerator;
+use App\Support\LetterTemplateContent;
 use App\Support\LetterTypeCatalog;
 use App\Support\SubOrganizationCatalog;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use JsonException;
+use RuntimeException;
+use Throwable;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class GeneratedLetterController extends Controller
@@ -191,6 +200,154 @@ class GeneratedLetterController extends Controller
         ]);
     }
 
+    public function regenerate(Request $request, string $generatedLetter): \Illuminate\Http\RedirectResponse
+    {
+        $identity = $request->attributes->get('letter.identity');
+        $letter = $this->authorizedLetter($request, $generatedLetter);
+        abort_unless($letter->output_format === 'pdf', 409);
+
+        $version = DB::connection('letter')->table('letter_template_versions')
+            ->where('organization_id', $letter->organization_id)
+            ->where('template_id', $letter->template_id)
+            ->where('id', $letter->template_version_id)
+            ->first(['fields', 'header_html', 'body_html', 'footer_html']);
+        abort_if($version === null, 404);
+
+        try {
+            $fieldValues = json_decode($letter->field_values, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new RuntimeException('The saved letter values could not be decoded for regeneration.', previous: $exception);
+        }
+        if (! \is_array($fieldValues)) {
+            throw new RuntimeException('The saved letter values are invalid for regeneration.');
+        }
+        foreach ($fieldValues as $key => $value) {
+            if (! \is_string($key) || ! \is_string($value)) {
+                throw new RuntimeException('The saved letter values are invalid for regeneration.');
+            }
+        }
+
+        $content = app(LetterTemplateContent::class);
+        $fields = $content->fieldsFromJson($version->fields);
+        $headerHtml = $content->sanitizeHtml((string) ($version->header_html ?? ''), 'header_html');
+        $bodyHtml = $content->sanitizeHtml((string) $version->body_html, 'body_html');
+        $footerHtml = $content->sanitizeHtml((string) ($version->footer_html ?? ''), 'footer_html');
+        $content->assertPublishable($headerHtml.$bodyHtml.$footerHtml, $fields);
+        $usesReferenceNumber = preg_match(
+            '/\{\{\s*reference_number\s*\}\}/',
+            $headerHtml.$bodyHtml.$footerHtml,
+        ) === 1;
+        $referenceNumber = $letter->reference_number;
+        $recipient = null;
+        if ($usesReferenceNumber && ! \is_string($referenceNumber)) {
+            abort_if($letter->recipient_membership_id === null, 409);
+            $recipient = DB::connection('core')->table('memberships')
+                ->join('users', 'users.id', '=', 'memberships.user_id')
+                ->where('memberships.organization_id', $letter->organization_id)
+                ->where('memberships.id', $letter->recipient_membership_id)
+                ->first([
+                    'memberships.sub_organization_id',
+                    'memberships.id as membership_id',
+                    'users.name',
+                ]);
+            abort_if($recipient === null, 409);
+        }
+
+        $letterConnection = DB::connection('letter');
+        $newDocumentPath = 'generated-letters/'.$letter->organization_id.'/'.$letter->id.'-'.Str::ulid().'.pdf';
+        $documentStored = false;
+        try {
+            $letterConnection->transaction(function () use (
+                $letterConnection,
+                $letter,
+                $identity,
+                $request,
+                $content,
+                $fields,
+                $fieldValues,
+                $headerHtml,
+                $bodyHtml,
+                $footerHtml,
+                $usesReferenceNumber,
+                $referenceNumber,
+                $recipient,
+                $newDocumentPath,
+                &$documentStored,
+            ): void {
+                $canonicalReference = $referenceNumber;
+                if ($usesReferenceNumber && ! \is_string($canonicalReference)) {
+                    $issueYear = $this->issueYear($fields, $fieldValues, CarbonImmutable::parse($letter->generated_at));
+                    $canonicalReference = app(LetterReferenceNumberGenerator::class)->generate(
+                        $letter->organization_id,
+                        (string) $recipient->membership_id,
+                        $recipient->sub_organization_id === null ? null : (string) $recipient->sub_organization_id,
+                        $issueYear,
+                    );
+                }
+
+                $renderValues = $fieldValues;
+                if (\is_string($canonicalReference)) {
+                    $renderValues['reference_number'] = $this->formatReferenceNumber(
+                        $canonicalReference,
+                        app()->getLocale(),
+                    );
+                }
+                $locale = app()->getLocale();
+                $pdf = app(LetterDocumentRenderer::class)->renderPdf(
+                    $content->render($bodyHtml, $renderValues, $fields, $locale),
+                    $content->render($headerHtml, $renderValues, $fields, $locale),
+                    $content->render($footerHtml, $renderValues, $fields, $locale),
+                );
+                $documentStored = Storage::disk('letter-private')->put($newDocumentPath, $pdf);
+                if (! $documentStored) {
+                    throw new RuntimeException('The regenerated PDF could not be stored.');
+                }
+
+                $letterConnection->table('generated_letters')
+                    ->where('organization_id', $letter->organization_id)
+                    ->where('id', $letter->id)
+                    ->update([
+                        'reference_number' => $canonicalReference,
+                        'rendered_document_path' => $newDocumentPath,
+                        'document_sha256' => hash('sha256', $pdf),
+                    ]);
+
+                AuditLog::query()->create([
+                    'organization_id' => $letter->organization_id,
+                    'sub_organization_id' => $letter->sub_organization_id,
+                    'actor_user_id' => $identity['user']['id'],
+                    'action' => 'generated_letter.regenerated',
+                    'subject_type' => 'generated_letter',
+                    'subject_id' => $letter->id,
+                    'changes' => [
+                        'reference_number' => $canonicalReference,
+                        'document_sha256' => hash('sha256', $pdf),
+                    ],
+                    'ip_address' => $request->ip(),
+                    'created_at' => now(),
+                ]);
+            });
+        } catch (Throwable $exception) {
+            if ($documentStored) {
+                Storage::disk('letter-private')->delete($newDocumentPath);
+            }
+
+            throw $exception;
+        }
+
+        if (\is_string($letter->rendered_document_path)
+            && $letter->rendered_document_path !== ''
+            && ! Storage::disk('letter-private')->delete($letter->rendered_document_path)) {
+            Log::warning('A superseded generated-letter PDF could not be removed.', [
+                'generated_letter_id' => $letter->id,
+                'path' => $letter->rendered_document_path,
+            ]);
+        }
+
+        return redirect()->route('generated-letters.index')
+            ->with('status', __('The generated letter PDF has been regenerated.'));
+    }
+
     private function authorizedLetter(Request $request, string $generatedLetter): object
     {
         $identity = $request->attributes->get('letter.identity');
@@ -201,10 +358,54 @@ class GeneratedLetterController extends Controller
             $letterQuery->where('created_by_user_id', $identity['user']['id']);
         }
 
-        $letter = $letterQuery->first(['id', 'rendered_document_path']);
+        $letter = $letterQuery->first([
+            'id',
+            'organization_id',
+            'sub_organization_id',
+            'template_id',
+            'template_version_id',
+            'recipient_membership_id',
+            'created_by_user_id',
+            'field_values',
+            'output_format',
+            'reference_number',
+            'rendered_document_path',
+            'generated_at',
+        ]);
         abort_if($letter === null, 404);
 
         return $letter;
+    }
+
+    /**
+     * @param  list<array{key: string, label: string, type: string, required: bool}>  $fields
+     * @param  array<string, string>  $values
+     */
+    private function issueYear(array $fields, array $values, CarbonImmutable $fallback): int
+    {
+        $fieldTypes = array_column($fields, 'type', 'key');
+        foreach (['issue_date', 'letter_date'] as $dateKey) {
+            $dateValue = $values[$dateKey] ?? null;
+            if (($fieldTypes[$dateKey] ?? null) !== 'date' || ! \is_string($dateValue) || $dateValue === '') {
+                continue;
+            }
+
+            $issueDate = CarbonImmutable::createFromFormat('!Y-m-d', $dateValue);
+            if ($issueDate === false || $issueDate->format('Y-m-d') !== $dateValue) {
+                throw new RuntimeException('The saved issue date is invalid for PDF regeneration.');
+            }
+
+            return (int) $issueDate->format('Y');
+        }
+
+        return (int) $fallback->format('Y');
+    }
+
+    private function formatReferenceNumber(string $referenceNumber, string $locale): string
+    {
+        $label = $locale === 'ms' ? 'Ruj. Kami: ' : 'Our Ref.: ';
+
+        return $label.$referenceNumber;
     }
 
     private function documentPath(object $letter): string

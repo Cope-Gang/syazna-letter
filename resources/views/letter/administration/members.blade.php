@@ -159,6 +159,13 @@
                         <span class="field-error">{{ $message }}</span>
                     @enderror
                 </div>
+                @unless ($addingMember)
+                    <div class="form-field">
+                        <label for="member-letter-person-code">{{ __('Letter person code (read only)') }}</label>
+                        <input class="form-input" id="member-letter-person-code" value="{{ $editingMember->letter_person_code ?? '' }}" readonly aria-readonly="true">
+                        <p class="field-hint">{{ __('This system-generated code is unique within the organization and remains stable when the name changes.') }}</p>
+                    </div>
+                @endunless
             </section>
             <section class="setup-wizard-panel" data-wizard-step="2" hidden>
                 <div class="setup-wizard-intro">
