@@ -59,4 +59,22 @@
         </nav>
     </aside>
 </div>
+
+<section class="help-card workspace-guide" id="workspace-guide" aria-labelledby="workspace-guide-title">
+    <h2 id="workspace-guide-title">{{ __('How your workspace works') }}</h2>
+    <ol class="help-steps">
+        <li id="creating-letters">
+            <strong>{{ __('Create a letter from a published template') }}</strong>
+            <span>{{ __('Choose an available template, complete its fields, and generate the document. Your recent letters stay on the dashboard for quick access.') }}</span>
+        </li>
+        <li id="template-workflow">
+            <strong>{{ __('Prepare and publish templates') }}</strong>
+            <span>{{ __('Authorized template managers can create a draft, preview it, and publish it when it is ready for the organization.') }}</span>
+        </li>
+        <li id="generated-letter-workflow">
+            <strong>{{ __('Return to generated letters') }}</strong>
+            <span>{{ __('Open a recent letter to view a PDF or download its stored document. The generated letters page provides the full list when your role allows it.') }}</span>
+        </li>
+    </ol>
+</section>
 @endsection

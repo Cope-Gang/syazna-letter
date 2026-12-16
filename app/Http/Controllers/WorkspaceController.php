@@ -7,6 +7,7 @@ use App\Models\LetterTemplate;
 use App\Support\LetterPermissions;
 use App\Support\LetterTypeCatalog;
 use App\Support\SubOrganizationCatalog;
+use App\Support\SystemMaintenanceMode;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,23 +20,43 @@ use Illuminate\View\View;
 
 class WorkspaceController extends Controller
 {
-    public function dashboard(Request $request): View
+    public function dashboard(Request $request, SystemMaintenanceMode $maintenanceMode): View
     {
         $identity = $request->attributes->get('letter.identity');
         $organizationId = $identity['organization']['id'];
         $templates = LetterTemplate::query()->where('organization_id', $organizationId);
+        $canViewGeneratedLetters = $request->user()->can('letter.generated-letters.view');
         $activeMembers = DB::connection('core')->table('memberships')
             ->join('users', 'users.id', '=', 'memberships.user_id')
             ->where('memberships.organization_id', $organizationId)
             ->where('memberships.status', 'active')
             ->where('users.status', 'active')
             ->count();
-        $generatedLetterCount = $request->user()->can('letter.generated-letters.view')
+        $generatedLetterCount = $canViewGeneratedLetters
             ? DB::connection('letter')->table('generated_letters')
                 ->where('organization_id', $organizationId)
                 ->count()
             : null;
         $activeLetterTypeCount = app(LetterTypeCatalog::class)->types($organizationId)->count();
+        $recentLetters = DB::connection('letter')->table('generated_letters')
+            ->join('letter_templates', function ($join): void {
+                $join->on('letter_templates.id', '=', 'generated_letters.template_id')
+                    ->on('letter_templates.organization_id', '=', 'generated_letters.organization_id');
+            })
+            ->where('generated_letters.organization_id', $organizationId)
+            ->when(! $canViewGeneratedLetters, function ($query) use ($identity): void {
+                $query->where('generated_letters.created_by_user_id', $identity['user']['id']);
+            })
+            ->orderByDesc('generated_letters.generated_at')
+            ->limit(5)
+            ->get([
+                'generated_letters.id',
+                'generated_letters.recipient_name_snapshot',
+                'generated_letters.output_format',
+                'generated_letters.rendered_document_path',
+                'generated_letters.generated_at',
+                'letter_templates.title as template_title',
+            ]);
 
         return view('letter.home', [
             'identity' => $identity,
@@ -45,6 +66,10 @@ class WorkspaceController extends Controller
             'publishedCount' => (clone $templates)->where('status', 'published')->count(),
             'activeMemberCount' => $activeMembers,
             'generatedLetterCount' => $generatedLetterCount,
+            'canViewTemplates' => $request->user()->can('viewAny', LetterTemplate::class),
+            'canViewGeneratedLetters' => $canViewGeneratedLetters,
+            'recentLetters' => $recentLetters,
+            'maintenanceModeEnabled' => $maintenanceMode->isEnabled($organizationId),
         ]);
     }
 

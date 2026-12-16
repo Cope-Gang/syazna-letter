@@ -26,7 +26,7 @@ final class TemplateDocxRenderer
 
     private const HEADER_FOOTER_DISTANCE_TWIPS = 720;
 
-    private const SECTION_CONTENT_GAP_TWIPS = 170;
+    private const SECTION_CONTENT_GAP_TWIPS = 340;
 
     private const ALLOWED_FONT_FAMILIES = [
         'times new roman', 'arial', 'calibri', 'georgia', 'courier new', 'verdana',

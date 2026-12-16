@@ -268,6 +268,12 @@
                         <button type="button" class="secondary-button template-image-button" data-insert-space-between aria-label="{{ __('Insert left/right row') }}" title="{{ __('Insert left/right row') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h5v12H3zM12 4h5v12h-5zM4.5 7h2M4.5 10h2M4.5 13h2M13.5 7h2M13.5 10h2M13.5 13h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                         @if ($section === 'body')
                             <button type="button" class="secondary-button template-image-button" data-insert-template-table aria-label="{{ __('Insert table') }}" title="{{ __('Insert table') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><rect x="3" y="4" width="14" height="12" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M3 8h14M3 12h14M8 4v12M13 4v12" stroke="currentColor" stroke-width="1.3"/></svg></button>
+                            <span class="template-table-actions" role="group" aria-label="{{ __('Edit selected table') }}" hidden>
+                                <button class="template-tool-button template-table-action" type="button" data-template-table-action="add-row" aria-label="{{ __('Add row') }}" title="{{ __('Add row') }}" disabled>+ {{ __('Row') }}</button>
+                                <button class="template-tool-button template-table-action" type="button" data-template-table-action="remove-row" aria-label="{{ __('Remove row') }}" title="{{ __('Remove row') }}" disabled>− {{ __('Row') }}</button>
+                                <button class="template-tool-button template-table-action" type="button" data-template-table-action="add-column" aria-label="{{ __('Add column') }}" title="{{ __('Add column') }}" disabled>+ {{ __('Column') }}</button>
+                                <button class="template-tool-button template-table-action" type="button" data-template-table-action="remove-column" aria-label="{{ __('Remove column') }}" title="{{ __('Remove column') }}" disabled>− {{ __('Column') }}</button>
+                            </span>
                             <button type="button" class="secondary-button template-image-button" data-insert-template-image aria-label="{{ __('Insert image') }}" title="{{ __('Insert image') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" stroke="currentColor" stroke-width="1.5"/><circle cx="7" cy="8" r="1.5" stroke="currentColor" stroke-width="1.3"/><path d="m4 14 4-4 3 3 2-2 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                         @endif
                         <select class="template-placeholder-select" aria-label="{{ __('Choose a field to insert or add') }}"
@@ -343,6 +349,27 @@
         </aside>
     </div>
 </form>
+
+<dialog class="template-table-dialog" data-template-table-dialog aria-labelledby="template-table-dialog-title" aria-describedby="template-table-dialog-description">
+    <div class="template-table-dialog-content">
+        <h2 id="template-table-dialog-title">{{ __('Insert table') }}</h2>
+        <p id="template-table-dialog-description">{{ __('Choose the starting number of rows and columns. You can change the table later.') }}</p>
+        <div class="template-table-dialog-fields">
+            <label>
+                {{ __('Rows') }}
+                <input class="form-input" type="number" min="1" max="50" step="1" value="3" required data-template-table-rows>
+            </label>
+            <label>
+                {{ __('Columns') }}
+                <input class="form-input" type="number" min="1" max="20" step="1" value="2" required data-template-table-columns>
+            </label>
+        </div>
+        <div class="form-actions">
+            <button class="secondary-button" type="button" data-template-table-cancel>{{ __('Cancel') }}</button>
+            <button class="action-button" type="button" data-template-table-create>{{ __('Create table') }}</button>
+        </div>
+    </div>
+</dialog>
 
 <div class="template-save-overlay" data-template-save-overlay hidden role="dialog" aria-modal="true"
     aria-labelledby="template-save-title" aria-describedby="template-save-description" tabindex="-1">

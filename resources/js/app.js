@@ -498,7 +498,16 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
         range.setEnd(rangeEnd.node, rangeEnd.offset);
 
         const wrapper = source.cloneNode(false);
-        wrapper.append(range.cloneContents());
+        const fragment = range.cloneContents();
+        const startingListItem = rangeStart.node.parentElement?.closest('li');
+        if (start > 0 && startingListItem instanceof HTMLLIElement
+            && startingListItem.hasAttribute('data-letter-list-number')) {
+            const continuation = [...fragment.querySelectorAll('li[data-letter-list-number]')]
+                .find((item) => item.getAttribute('data-letter-list-number')
+                    === startingListItem.getAttribute('data-letter-list-number'));
+            continuation?.setAttribute('data-letter-list-continuation', 'true');
+        }
+        wrapper.append(fragment);
 
         return wrapper;
     };
@@ -564,7 +573,7 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
         const pageBounds = page.getBoundingClientRect();
         const millimetersToPixels = pageBounds.height / 297;
         const defaultMargin = millimetersToPixels * 22;
-        const sectionGap = millimetersToPixels * 3;
+        const sectionGap = millimetersToPixels * 6;
         const headerSpace = header.innerHTML.trim() === ''
             ? defaultMargin
             : Math.max(defaultMargin, header.getBoundingClientRect().height + sectionGap);
@@ -576,9 +585,11 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
         page.style.setProperty('--template-body-bottom', `${footerSpace}px`);
     };
 
-    const renderPreview = () => {
+    const renderPreview = async () => {
         const renderVersion = ++previewRenderVersion;
         previewPages.replaceChildren();
+        previewSkeleton.hidden = false;
+        previewStage.setAttribute('aria-busy', 'true');
         const values = new Map();
         form.querySelectorAll('[name^="field_values["]').forEach((field) => {
             const fieldKey = field.name.match(/^field_values\[([a-z][a-z0-9_]{0,49})\]$/)?.[1];
@@ -608,6 +619,21 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
 
             sections.set(sectionName, replacePlaceholders(source.content.cloneNode(true), values));
         });
+
+        const artworkImages = [...sections.values()]
+            .flatMap((section) => [...section.querySelectorAll('img')]);
+        try {
+            await Promise.all(artworkImages.map((image) => image.decode()));
+        } catch (error) {
+            if (renderVersion === previewRenderVersion) {
+                console.error('Letter preview artwork could not be decoded.', error);
+            }
+
+            return;
+        }
+        if (renderVersion !== previewRenderVersion) {
+            return;
+        }
 
         const previewWidth = previewPages.getBoundingClientRect().width;
         const previewScale = previewWidth > 0
@@ -729,7 +755,11 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
                     bestFit = Math.min(fullText.length, offset + 1);
                 } else if (bestFit < fullText.length) {
                     let wordBoundary = bestFit;
-                    while (wordBoundary > offset && !/\s/.test(fullText[wordBoundary - 1])) {
+                    while (wordBoundary > offset
+                        && !/\s/.test(fullText[wordBoundary - 1])
+                        && !(/[.!?]/.test(fullText[wordBoundary - 1])
+                            && fullText[wordBoundary] !== undefined
+                            && !/\s/.test(fullText[wordBoundary]))) {
                         wordBoundary -= 1;
                     }
                     if (wordBoundary > offset) {

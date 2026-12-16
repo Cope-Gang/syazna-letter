@@ -12,7 +12,7 @@ final class LetterDocumentRenderer
 
     private const DEFAULT_PAGE_MARGIN_MM = 22;
 
-    private const SECTION_CONTENT_GAP_MM = 3;
+    private const SECTION_CONTENT_GAP_MM = 6;
 
     private const PDF_FONT_FAMILIES = [
         'times new roman' => 'Times',

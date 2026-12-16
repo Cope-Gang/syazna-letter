@@ -1080,6 +1080,46 @@ class ExampleTest extends TestCase
         }
     }
 
+    public function test_docx_artwork_reserves_clearance_before_body_content(): void
+    {
+        $temporaryStorage = sys_get_temp_dir().DIRECTORY_SEPARATOR.'syazna-docx-layout-'.Str::random(16);
+        $cacheDirectory = $temporaryStorage.DIRECTORY_SEPARATOR.'framework'.DIRECTORY_SEPARATOR.'cache'.DIRECTORY_SEPARATOR.'data';
+        $this->assertTrue(mkdir($cacheDirectory, 0700, true) || is_dir($cacheDirectory));
+
+        $previousStoragePath = $this->app->storagePath();
+        $this->app->useStoragePath($temporaryStorage);
+        try {
+            $artwork = 'data:image/webp;base64,'.base64_encode($this->webpArtworkBytes(250));
+            $header = '<img src="'.$artwork.'" alt="Header" data-template-artwork="header">';
+            $footer = '<img src="'.$artwork.'" alt="Footer" data-template-artwork="footer">';
+            $docx = app(TemplateDocxRenderer::class)->render('<p>Body content</p>', $header, $footer);
+            $docxPath = $temporaryStorage.DIRECTORY_SEPARATOR.'layout.docx';
+            $this->assertSame(\strlen($docx), file_put_contents($docxPath, $docx));
+
+            $archive = new \ZipArchive;
+            $this->assertSame(true, $archive->open($docxPath));
+            try {
+                $documentXml = $archive->getFromName('word/document.xml');
+                $this->assertIsString($documentXml);
+            } finally {
+                $archive->close();
+            }
+
+            $document = new \DOMDocument('1.0', 'UTF-8');
+            $this->assertTrue($document->loadXML($documentXml, LIBXML_NONET));
+            $xpath = new \DOMXPath($document);
+            $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $topMargin = (int) $xpath->evaluate('string(/w:document/w:body/w:sectPr/w:pgMar/@w:top)');
+            $bottomMargin = (int) $xpath->evaluate('string(/w:document/w:body/w:sectPr/w:pgMar/@w:bottom)');
+
+            $this->assertGreaterThanOrEqual(1540, $topMargin);
+            $this->assertGreaterThanOrEqual(1540, $bottomMargin);
+        } finally {
+            $this->app->useStoragePath($previousStoragePath);
+            File::deleteDirectory($temporaryStorage);
+        }
+    }
+
     public function test_used_member_data_field_requires_a_saved_recipient_value(): void
     {
         $organizationId = $this->createOrganization();
@@ -2582,7 +2622,7 @@ class ExampleTest extends TestCase
             'category' => 'employment',
             'status' => 'draft',
         ]);
-        LetterTemplate::query()->create([
+        $publishedTemplate = LetterTemplate::query()->create([
             'organization_id' => $organizationId,
             'title' => 'Published guide',
             'category' => 'general',
@@ -2595,13 +2635,69 @@ class ExampleTest extends TestCase
             'status' => 'published',
         ]);
 
+        $templateVersionId = (string) Str::ulid();
+        DB::connection('letter')->table('letter_template_versions')->insert([
+            'id' => $templateVersionId,
+            'organization_id' => $organizationId,
+            'template_id' => $publishedTemplate->getKey(),
+            'version_no' => 1,
+            'status' => 'published',
+            'fields' => json_encode([], JSON_THROW_ON_ERROR),
+            'body_html' => '<p>Dashboard recent-letter test</p>',
+            'created_at' => now(),
+            'published_at' => now(),
+        ]);
+        $myLetterId = (string) Str::ulid();
+        $otherLetterId = (string) Str::ulid();
+        DB::connection('letter')->table('generated_letters')->insert([
+            [
+                'id' => $myLetterId,
+                'organization_id' => $organizationId,
+                'template_id' => $publishedTemplate->getKey(),
+                'template_version_id' => $templateVersionId,
+                'created_by_user_id' => $user->getAuthIdentifier(),
+                'recipient_name_snapshot' => 'My recent recipient',
+                'field_values' => '{}',
+                'output_format' => 'pdf',
+                'rendered_document_path' => 'generated-letters/my-recent-letter.pdf',
+                'generated_at' => now(),
+            ],
+            [
+                'id' => $otherLetterId,
+                'organization_id' => $organizationId,
+                'template_id' => $publishedTemplate->getKey(),
+                'template_version_id' => $templateVersionId,
+                'created_by_user_id' => $inactiveUser->getAuthIdentifier(),
+                'recipient_name_snapshot' => 'Another member recipient',
+                'field_values' => '{}',
+                'output_format' => 'pdf',
+                'rendered_document_path' => 'generated-letters/another-member-letter.pdf',
+                'generated_at' => now()->subMinute(),
+            ],
+        ]);
+
         $this->actingAs($user)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/')
             ->assertOk()
             ->assertSee('<strong>2</strong>', false)
             ->assertSee('<strong>1</strong>', false)
-            ->assertDontSee('Other organization template');
+            ->assertDontSee('Other organization template')
+            ->assertSee('Create a letter')
+            ->assertSee('Manage templates')
+            ->assertDontSee('Create a template')
+            ->assertSee('My recent recipient')
+            ->assertSee('Another member recipient')
+            ->assertSee(route('generated-letters.preview', $myLetterId), false)
+            ->assertSee(route('generated-letters.download', $myLetterId), false)
+            ->assertSee(route('generated-letters.preview', $otherLetterId), false)
+            ->assertSee(route('generated-letters.download', $otherLetterId), false);
+
+        DB::connection('letter')->table('generated_letters')->delete();
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('No generated letters yet')
+            ->assertSee(route('letter-requests.index'), false);
     }
 
     public function test_template_filters_search_only_the_current_organization(): void

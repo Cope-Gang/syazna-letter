@@ -246,6 +246,11 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     const fieldsJson = form.querySelector('#template-builder-fields-json');
     const fieldList = form.querySelector('[data-template-field-list]');
     const feedback = form.querySelector('[data-template-feedback]');
+    const tableDialog = document.querySelector('[data-template-table-dialog]');
+    const tableRowsInput = tableDialog?.querySelector('[data-template-table-rows]');
+    const tableColumnsInput = tableDialog?.querySelector('[data-template-table-columns]');
+    const tableCreateButton = tableDialog?.querySelector('[data-template-table-create]');
+    const tableCancelButton = tableDialog?.querySelector('[data-template-table-cancel]');
     const saveOverlay = document.querySelector('[data-template-save-overlay]');
     const saveProgress = saveOverlay?.querySelector('[data-template-save-progress]');
     const saveStatus = saveOverlay?.querySelector('[data-template-save-status]');
@@ -268,9 +273,15 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     let activeEditor = form.querySelector('[data-template-editor="body"]');
     let activeImage = null;
     let pendingImageEditor = null;
+    let selectedTemplateTable = null;
 
     if (!(fieldsJson instanceof HTMLTextAreaElement) || !(fieldList instanceof HTMLElement)
         || !(feedback instanceof HTMLElement) || !(paperPages instanceof HTMLElement)
+        || !(tableDialog instanceof HTMLDialogElement)
+        || !(tableRowsInput instanceof HTMLInputElement)
+        || !(tableColumnsInput instanceof HTMLInputElement)
+        || !(tableCreateButton instanceof HTMLButtonElement)
+        || !(tableCancelButton instanceof HTMLButtonElement)
         || !(editorCard instanceof HTMLElement) || !(editorSkeleton instanceof HTMLElement)
         || !(previewSkeleton instanceof HTMLElement)
         || !(pageCount instanceof HTMLElement)
@@ -563,8 +574,8 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
         const pageBounds = page.getBoundingClientRect();
         const baseSpace = pageBounds.height * 0.105;
-        const headerBottomGap = pageBounds.height * 0.012;
-        const footerTopGap = pageBounds.height * 0.01;
+        const headerBottomGap = pageBounds.height * 0.02;
+        const footerTopGap = pageBounds.height * 0.018;
         const headerSpace = header.innerHTML.trim() === ''
             ? baseSpace
             : header.getBoundingClientRect().bottom - pageBounds.top + headerBottomGap;
@@ -626,7 +637,16 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         range.setEnd(rangeEnd.node, rangeEnd.offset);
 
         const wrapper = source.cloneNode(false);
-        wrapper.append(range.cloneContents());
+        const fragment = range.cloneContents();
+        const startingListItem = rangeStart.node.parentElement?.closest('li');
+        if (start > 0 && startingListItem instanceof HTMLLIElement
+            && startingListItem.hasAttribute('data-letter-list-number')) {
+            const continuation = [...fragment.querySelectorAll('li[data-letter-list-number]')]
+                .find((item) => item.getAttribute('data-letter-list-number')
+                    === startingListItem.getAttribute('data-letter-list-number'));
+            continuation?.setAttribute('data-letter-list-continuation', 'true');
+        }
+        wrapper.append(fragment);
 
         return wrapper;
     };
@@ -680,7 +700,11 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 bestFit = Math.min(fullText.length, offset + 1);
             } else if (bestFit < fullText.length) {
                 let wordBoundary = bestFit;
-                while (wordBoundary > offset && !/\s/.test(fullText[wordBoundary - 1])) {
+                while (wordBoundary > offset
+                    && !/\s/.test(fullText[wordBoundary - 1])
+                    && !(/[.!?]/.test(fullText[wordBoundary - 1])
+                        && fullText[wordBoundary] !== undefined
+                        && !/\s/.test(fullText[wordBoundary]))) {
                     wordBoundary -= 1;
                 }
                 if (wordBoundary > offset) {
@@ -1313,7 +1337,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         return table;
     };
 
-    const createTemplateTable = () => {
+    const createTemplateTable = (rowCount, columnCount) => {
         const table = document.createElement('table');
         table.className = 'letter-template-table';
         table.style.width = '100%';
@@ -1321,9 +1345,9 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         table.style.borderCollapse = 'collapse';
 
         const body = document.createElement('tbody');
-        for (let rowIndex = 0; rowIndex < 3; rowIndex += 1) {
+        for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
             const row = document.createElement('tr');
-            for (let columnIndex = 0; columnIndex < 2; columnIndex += 1) {
+            for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
                 const cell = document.createElement('td');
                 cell.append(document.createElement('br'));
                 row.append(cell);
@@ -1334,6 +1358,130 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         table.append(body);
         return table;
     };
+
+    const tableActionButtons = [...form.querySelectorAll('[data-template-table-action]')];
+    const tableActions = form.querySelector('.template-table-actions');
+    const updateTableActionButtons = () => {
+        const table = selectedTemplateTable instanceof HTMLTableElement && selectedTemplateTable.isConnected
+            ? selectedTemplateTable
+            : null;
+        const rowCount = table?.rows.length ?? 0;
+        const columnCount = table?.rows[0]?.cells.length ?? 0;
+
+        if (tableActions instanceof HTMLElement) {
+            tableActions.hidden = !table;
+        }
+        tableActionButtons.forEach((button) => {
+            const action = button.dataset.templateTableAction;
+            button.disabled = !table
+                || (action === 'remove-row' && rowCount <= 1)
+                || (action === 'remove-column' && columnCount <= 1);
+        });
+    };
+    const selectedTableCell = () => {
+        if (!(activeEditor instanceof HTMLElement) || !(selectedTemplateTable instanceof HTMLTableElement)) {
+            return null;
+        }
+
+        const range = editorSelections.get(activeEditor);
+        const node = range?.startContainer;
+        const element = node instanceof Element ? node : node?.parentElement;
+        const cell = element?.closest('td, th');
+        return cell instanceof HTMLTableCellElement && cell.closest('table') === selectedTemplateTable
+            ? cell
+            : null;
+    };
+    const focusTemplateTableCell = (cell) => {
+        const editor = activeEditor;
+        if (!(editor instanceof HTMLElement) || !editor.contains(cell)) {
+            return;
+        }
+
+        editor.focus();
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        saveEditorSelection(editor);
+        updateTableActionButtons();
+    };
+    const updateSelectedTemplateTable = () => {
+        const selection = window.getSelection();
+        const node = selection?.anchorNode;
+        if (!(activeEditor instanceof HTMLElement) || !node || !activeEditor.contains(node)) {
+            selectedTemplateTable = null;
+            updateTableActionButtons();
+            return;
+        }
+
+        const element = node instanceof Element ? node : node.parentElement;
+        const table = element?.closest('table.letter-template-table');
+        selectedTemplateTable = table instanceof HTMLTableElement ? table : null;
+        updateTableActionButtons();
+    };
+
+    tableActionButtons.forEach((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        button.addEventListener('click', () => {
+            const table = selectedTemplateTable;
+            if (!(table instanceof HTMLTableElement) || !table.isConnected) {
+                selectedTemplateTable = null;
+                updateTableActionButtons();
+                return;
+            }
+
+            const action = button.dataset.templateTableAction;
+            const cell = selectedTableCell();
+            const row = cell?.parentElement instanceof HTMLTableRowElement ? cell.parentElement : null;
+            const rowIndex = row ? [...table.rows].indexOf(row) : table.rows.length - 1;
+            const columnIndex = cell?.cellIndex ?? 0;
+            let focusCell = null;
+
+            if (action === 'add-row') {
+                const body = table.tBodies[0] ?? table.createTBody();
+                const bodyRowIndex = row?.parentElement === body
+                    ? [...body.rows].indexOf(row) + 1
+                    : body.rows.length;
+                const newRow = body.insertRow(bodyRowIndex);
+                const columnCount = table.rows[0]?.cells.length ?? 1;
+                for (let index = 0; index < columnCount; index += 1) {
+                    const newCell = newRow.insertCell();
+                    newCell.append(document.createElement('br'));
+                }
+                focusCell = newRow.cells[Math.min(columnIndex, newRow.cells.length - 1)];
+            } else if (action === 'remove-row' && table.rows.length > 1 && row) {
+                row.remove();
+                const nextRow = table.rows[Math.min(rowIndex, table.rows.length - 1)];
+                focusCell = nextRow?.cells[Math.min(columnIndex, nextRow.cells.length - 1)] ?? null;
+            } else if (action === 'add-column') {
+                [...table.rows].forEach((tableRow) => {
+                    const newCell = tableRow.insertCell(Math.min(columnIndex + 1, tableRow.cells.length));
+                    newCell.append(document.createElement('br'));
+                });
+                focusCell = table.rows[Math.max(0, rowIndex)]?.cells[columnIndex + 1] ?? null;
+            } else if (action === 'remove-column' && (table.rows[0]?.cells.length ?? 0) > 1) {
+                [...table.rows].forEach((tableRow) => {
+                    if (tableRow.cells.length > columnIndex) {
+                        tableRow.deleteCell(columnIndex);
+                    }
+                });
+                const nextRow = table.rows[Math.max(0, Math.min(rowIndex, table.rows.length - 1))];
+                focusCell = nextRow?.cells[Math.min(columnIndex, nextRow.cells.length - 1)] ?? null;
+            }
+
+            if (focusCell instanceof HTMLTableCellElement) {
+                focusTemplateTableCell(focusCell);
+            } else {
+                updateTableActionButtons();
+            }
+            if (activeEditor instanceof HTMLElement) {
+                updateHiddenSection(activeEditor);
+                updatePreview();
+            }
+        });
+    });
 
     fields.forEach((field) => addFieldRow(field));
     updateMemberDataOptions();
@@ -1376,6 +1524,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         editor.addEventListener('focus', () => {
             activeEditor = editor;
             saveEditorSelection(editor);
+            updateSelectedTemplateTable();
             activeImage = null;
             const { width, widthOutput, removeImage } = getSectionControls(editor);
             if (width instanceof HTMLInputElement) {
@@ -1388,16 +1537,34 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 removeImage.disabled = true;
             }
         });
+        editor.addEventListener('blur', (event) => {
+            if (event.relatedTarget instanceof Node
+                && tableActions instanceof HTMLElement
+                && tableActions.contains(event.relatedTarget)) {
+                return;
+            }
+
+            selectedTemplateTable = null;
+            updateTableActionButtons();
+        });
         editor.addEventListener('input', () => {
             activeEditor = editor;
             syncOrderedListMarkers(editor);
             saveEditorSelection(editor);
+            updateSelectedTemplateTable();
             updateHiddenSection(editor);
             updatePreview();
         });
-        editor.addEventListener('mouseup', () => saveEditorSelection(editor));
-        editor.addEventListener('keyup', () => saveEditorSelection(editor));
+        editor.addEventListener('mouseup', () => {
+            saveEditorSelection(editor);
+            updateSelectedTemplateTable();
+        });
+        editor.addEventListener('keyup', () => {
+            saveEditorSelection(editor);
+            updateSelectedTemplateTable();
+        });
         editor.addEventListener('click', (event) => {
+            updateSelectedTemplateTable();
             if (event.target instanceof HTMLImageElement && editor.contains(event.target)) {
                 selectEditorImage(editor, event.target);
             }
@@ -1887,6 +2054,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     document.addEventListener('selectionchange', () => {
         if (activeEditor instanceof HTMLElement) {
             saveEditorSelection(activeEditor);
+            updateSelectedTemplateTable();
         }
     });
 
@@ -2125,22 +2293,47 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             }
 
             activeEditor = editor;
-            const table = createTemplateTable();
-            insertNodeAtSelection(editor, table);
-            const firstCell = table.rows[0]?.cells[0];
-            if (firstCell) {
-                const range = document.createRange();
-                range.selectNodeContents(firstCell);
-                range.collapse(false);
-                const selection = window.getSelection();
-                selection?.removeAllRanges();
-                selection?.addRange(range);
-                saveEditorSelection(editor);
+            saveEditorSelection(editor);
+            if (typeof tableDialog.showModal !== 'function') {
+                console.error('The table size dialog is not supported by this browser.');
+                return;
             }
-
-            updateHiddenSection(editor);
-            updatePreview();
+            tableDialog.showModal();
+            tableRowsInput.focus();
+            tableRowsInput.select();
         });
+    });
+
+    tableCancelButton.addEventListener('click', () => tableDialog.close());
+    tableCreateButton.addEventListener('click', () => {
+        if (!tableRowsInput.reportValidity() || !tableColumnsInput.reportValidity()) {
+            return;
+        }
+
+        const rowCount = Number(tableRowsInput.value);
+        const columnCount = Number(tableColumnsInput.value);
+        if (!Number.isInteger(rowCount) || !Number.isInteger(columnCount)
+            || rowCount < 1 || rowCount > 50 || columnCount < 1 || columnCount > 20) {
+            return;
+        }
+
+        const editor = activeEditor;
+        if (!(editor instanceof HTMLElement)) {
+            console.error('The selected template editor is missing.');
+            tableDialog.close();
+            return;
+        }
+
+        tableDialog.close();
+        const table = createTemplateTable(rowCount, columnCount);
+        insertNodeAtSelection(editor, table);
+        selectedTemplateTable = table;
+        const firstCell = table.rows[0]?.cells[0];
+        if (firstCell) {
+            focusTemplateTableCell(firstCell);
+        }
+        updateHiddenSection(editor);
+        updatePreview();
     });
 
     form.querySelectorAll('[data-template-font-family], [data-template-font-size]').forEach((control) => {
