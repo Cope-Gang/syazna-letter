@@ -5,15 +5,17 @@ namespace Tests\Feature;
 use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Models\User;
-use App\Support\LetterTemplateContent;
+use App\Support\CoreMembershipLetterPersonCode;
 use App\Support\LetterEntityCodeResolver;
 use App\Support\LetterPersonCodeGenerator;
-use App\Support\CoreMembershipLetterPersonCode;
+use App\Support\LetterTemplateContent;
 use App\Support\LetterTypeCatalog;
 use App\Support\SystemMaintenanceMode;
 use App\Support\TemplateContentUploadStore;
+use App\Support\TemplateDocxRenderer;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -77,6 +79,25 @@ class ExampleTest extends TestCase
             ->assertSee('Papan pemuka');
     }
 
+    public function test_help_page_shows_access_steps_and_common_workspace_links(): void
+    {
+        $user = User::factory()->create(['status' => 'active']);
+        $organizationId = $this->createOrganization();
+        $this->giveMembership($user, $organizationId);
+
+        $this->actingAs($user)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/help')
+            ->assertOk()
+            ->assertSee('Try these steps first')
+            ->assertSee('Check the selected organization')
+            ->assertSee('Review your account details')
+            ->assertSee('Ask your Syazna administrator')
+            ->assertSee('Common tasks')
+            ->assertSee(route('account'))
+            ->assertSee(route('letter-requests.index'));
+    }
+
     public function test_an_active_core_user_can_sign_in_with_local_credentials(): void
     {
         $user = User::factory()->create([
@@ -114,7 +135,7 @@ class ExampleTest extends TestCase
             ->assertSessionHas('letter.organization_id', $organizationId);
     }
 
-    public function test_letter_navigation_uses_separate_role_protected_pages(): void
+    public function test_internal_members_can_access_all_navigation_pages(): void
     {
         $employee = User::factory()->create(['status' => 'active']);
         $employeeOrganizationId = $this->createOrganization();
@@ -126,12 +147,12 @@ class ExampleTest extends TestCase
             ->assertOk()
             ->assertSee('MAIN')
             ->assertSee('SYAZNA')
-            ->assertDontSee('ADMINISTRATION')
+            ->assertSee('ADMINISTRATION')
             ->assertDontSee('APPROVAL')
             ->assertDontSee('Approval inbox')
             ->assertSee('Create a letter');
 
-        $this->get('/administration/members')->assertForbidden();
+        $this->get('/administration/members')->assertOk();
         $this->get('/approvals')->assertNotFound();
 
         $manager = User::factory()->create(['status' => 'active']);
@@ -144,13 +165,13 @@ class ExampleTest extends TestCase
             ->assertOk()
             ->assertDontSee('APPROVAL')
             ->assertDontSee('Approval inbox')
-            ->assertDontSee('ADMINISTRATION');
+            ->assertSee('ADMINISTRATION');
 
         $this->get('/approvals')->assertNotFound();
-        $this->get('/administration/members')->assertForbidden();
+        $this->get('/administration/members')->assertOk();
     }
 
-    public function test_any_member_can_generate_a_pdf_from_a_published_template_for_a_selected_recipient(): void
+    public function test_internal_members_can_generate_and_download_letters_for_organization_recipients(): void
     {
         Storage::fake('letter-private');
         $organizationId = $this->createOrganization();
@@ -258,7 +279,8 @@ class ExampleTest extends TestCase
         $this->actingAs($otherMember)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get(route('generated-letters.download', $generatedLetter->id))
-            ->assertNotFound();
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
     }
 
     public function test_reference_numbers_are_generated_server_side_and_reused_on_regeneration(): void
@@ -400,6 +422,221 @@ class ExampleTest extends TestCase
         $entityCodes = app(LetterEntityCodeResolver::class);
         $this->assertSame('ND', $entityCodes->resolve($organizationId, null));
         $this->assertSame('NODI', $entityCodes->resolve($organizationId, $subOrganizationId));
+    }
+
+    public function test_entity_codes_remain_unique_and_stable_when_organizations_and_subsidiaries_are_added(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $organizationId = $this->createOrganization('north-division');
+        $subOrganizationId = $this->createSubOrganization($organizationId, 'North Division');
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
+
+        $this->assertFalse(Schema::connection('core')->hasTable('letter_entity_codes'));
+        $this->assertFalse(Schema::connection('core')->hasTable('letter_entity_code_allocator'));
+        $entityCodes = app(LetterEntityCodeResolver::class);
+        $organizationCode = 'ND';
+        $subOrganizationCode = 'NODI';
+        $this->assertDatabaseMissing('letter_entity_codes', [
+            'entity_type' => 'organization',
+            'entity_id' => $organizationId,
+        ], 'letter');
+        $this->assertDatabaseMissing('letter_entity_codes', [
+            'entity_type' => 'sub_organization',
+            'entity_id' => $subOrganizationId,
+        ], 'letter');
+
+        $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->post('/syazna/organizations', [
+                'name' => 'North District',
+                'slug' => 'north-district',
+                'state_codes' => ['SGR'],
+                'plan' => 'outsourcing',
+                'status' => 'active',
+                'require_2fa_for_admin_hr' => '1',
+            ])
+            ->assertRedirectToRoute('syazna.organizations.index');
+
+        $newOrganization = DB::connection('core')->table('organizations')
+            ->where('slug', 'north-district')
+            ->firstOrFail();
+        $newOrganizationStoredCode = DB::connection('letter')->table('letter_entity_codes')
+            ->where('entity_type', 'organization')
+            ->where('entity_id', $newOrganization->id)
+            ->value('code');
+        $this->assertNotNull($newOrganizationStoredCode);
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'organization',
+            'entity_id' => $organizationId,
+            'code' => $organizationCode,
+        ], 'letter');
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'sub_organization',
+            'entity_id' => $subOrganizationId,
+            'code' => $subOrganizationCode,
+        ], 'letter');
+        $newOrganizationCode = $entityCodes->resolve((string) $newOrganization->id, null);
+        $this->assertSame($newOrganizationStoredCode, $newOrganizationCode);
+        $this->assertNotSame($organizationCode, $newOrganizationCode);
+        $this->assertSame($organizationCode, $entityCodes->resolve($organizationId, null));
+        $this->assertSame($subOrganizationCode, $entityCodes->resolve($organizationId, $subOrganizationId));
+
+        $this->post('/syazna/organizations/'.$organizationId.'/subsidiaries', [
+            'sub_name' => 'North Division East',
+            'sub_slug' => 'north-division-east',
+            'sub_status' => 'active',
+            'sub_state_codes' => ['SGR'],
+            'sub_require_2fa_for_admin_hr' => '1',
+        ])->assertRedirectToRoute('syazna.organizations.index');
+
+        $newSubOrganization = DB::connection('core')->table('sub_organizations')
+            ->where('organization_id', $organizationId)
+            ->where('slug', 'north-division-east')
+            ->firstOrFail();
+        $newSubOrganizationStoredCode = DB::connection('letter')->table('letter_entity_codes')
+            ->where('entity_type', 'sub_organization')
+            ->where('entity_id', $newSubOrganization->id)
+            ->value('code');
+        $this->assertNotNull($newSubOrganizationStoredCode);
+        $newSubOrganizationCode = $entityCodes->resolve($organizationId, (string) $newSubOrganization->id);
+        $this->assertSame($newSubOrganizationStoredCode, $newSubOrganizationCode);
+        $this->assertNotSame($organizationCode, $newSubOrganizationCode);
+        $this->assertNotSame($subOrganizationCode, $newSubOrganizationCode);
+        $this->assertNotSame($newOrganizationCode, $newSubOrganizationCode);
+        $this->assertSame($organizationCode, $entityCodes->resolve($organizationId, null));
+        $this->assertSame($subOrganizationCode, $entityCodes->resolve($organizationId, $subOrganizationId));
+
+        DB::connection('core')->table('organizations')
+            ->where('id', $organizationId)
+            ->update(['slug' => 'north-division-renamed']);
+        DB::connection('core')->table('sub_organizations')
+            ->where('id', $subOrganizationId)
+            ->update(['slug' => 'north-division-renamed']);
+
+        $this->assertSame($organizationCode, $entityCodes->resolve($organizationId, null));
+        $this->assertSame($subOrganizationCode, $entityCodes->resolve($organizationId, $subOrganizationId));
+        $allCodes = $entityCodes->allCodes();
+        $this->assertCount(\count($allCodes), array_unique($allCodes));
+    }
+
+    public function test_letter_entity_code_migration_moves_existing_assignments_from_core(): void
+    {
+        Schema::connection('letter')->dropIfExists('letter_entity_code_allocator');
+        Schema::connection('letter')->dropIfExists('letter_entity_codes');
+
+        Schema::connection('core')->create('letter_entity_codes', function (Blueprint $table): void {
+            $table->string('entity_type', 32);
+            $table->char('entity_id', 26);
+            $table->string('code', 512)->unique();
+            $table->timestamp('created_at')->nullable();
+            $table->primary(['entity_type', 'entity_id']);
+        });
+        DB::connection('core')->table('letter_entity_codes')->insert([
+            'entity_type' => 'organization',
+            'entity_id' => '01J00000000000000000000000',
+            'code' => 'LEGACY',
+            'created_at' => now(),
+        ]);
+
+        $migration = require database_path('migrations/2026_12_15_000002_create_letter_entity_codes.php');
+        $migration->up();
+
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'organization',
+            'entity_id' => '01J00000000000000000000000',
+            'code' => 'LEGACY',
+        ], 'letter');
+        $this->assertDatabaseHas('letter_entity_code_allocator', ['id' => 1], 'letter');
+    }
+
+    public function test_super_admin_can_backfill_missing_codes_without_changing_existing_assignments(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $organizationId = $this->createOrganization('existing-code-organization');
+        $otherOrganizationId = $this->createOrganization('new-code-organization');
+        $subOrganizationId = $this->createSubOrganization($organizationId, 'Existing Subsidiary');
+        $otherSubOrganizationId = $this->createSubOrganization($otherOrganizationId, 'New Subsidiary');
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
+        DB::connection('letter')->table('letter_entity_codes')->insert([
+            [
+                'entity_type' => 'organization',
+                'entity_id' => $organizationId,
+                'code' => 'KEEPORG',
+                'created_at' => now(),
+            ],
+            [
+                'entity_type' => 'sub_organization',
+                'entity_id' => $subOrganizationId,
+                'code' => 'KEEPSUB',
+                'created_at' => now(),
+            ],
+        ]);
+
+        $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/syazna/super-admin')
+            ->assertOk()
+            ->assertSee('Reference code backfill')
+            ->assertSee('Backfill missing reference codes');
+
+        $this->post('/syazna/super-admin/reference-codes/backfill')
+            ->assertRedirectToRoute('syazna.super-admin.index')
+            ->assertSessionHas('status', __('Reference code backfill complete: :assigned new codes assigned; :skipped existing codes left unchanged.', [
+                'assigned' => 2,
+                'skipped' => 2,
+            ]));
+
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'organization',
+            'entity_id' => $organizationId,
+            'code' => 'KEEPORG',
+        ], 'letter');
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'sub_organization',
+            'entity_id' => $subOrganizationId,
+            'code' => 'KEEPSUB',
+        ], 'letter');
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'organization',
+            'entity_id' => $otherOrganizationId,
+        ], 'letter');
+        $this->assertDatabaseHas('letter_entity_codes', [
+            'entity_type' => 'sub_organization',
+            'entity_id' => $otherSubOrganizationId,
+        ], 'letter');
+
+        $this->post('/syazna/super-admin/reference-codes/backfill')
+            ->assertRedirectToRoute('syazna.super-admin.index')
+            ->assertSessionHas('status', __('Reference code backfill complete: :assigned new codes assigned; :skipped existing codes left unchanged.', [
+                'assigned' => 0,
+                'skipped' => 4,
+            ]));
+    }
+
+    public function test_super_admin_page_and_backfill_action_are_forbidden_to_other_internal_users(): void
+    {
+        $internalUser = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => false,
+        ]);
+        $organizationId = $this->createOrganization();
+        $this->giveMembership($internalUser, $organizationId, role: 'employee');
+
+        $this->actingAs($internalUser)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/syazna/super-admin')
+            ->assertForbidden();
+        $this->post('/syazna/super-admin/reference-codes/backfill')
+            ->assertForbidden();
+        $this->get('/')
+            ->assertOk()
+            ->assertDontSee('href="'.route('syazna.super-admin.index').'"', false);
     }
 
     public function test_person_code_backfill_covers_active_memberships_and_keeps_codes_stable(): void
@@ -646,12 +883,201 @@ class ExampleTest extends TestCase
         $this->assertStringContainsString('class="letter-space-between"', $sanitizedHtml);
         $this->assertStringContainsString('class="letter-template-table"', $sanitizedHtml);
         $this->assertStringContainsString('<ul><li>Bullet item</li></ul>', $sanitizedHtml);
-        $this->assertStringContainsString('<ol><li>Numbered item</li></ol>', $sanitizedHtml);
+        $this->assertStringContainsString('<ol><li data-letter-list-number="1">Numbered item</li></ol>', $sanitizedHtml);
         $this->assertStringContainsString('data-letter-marker-bold="true"', $sanitizedHtml);
         $this->assertStringContainsString('data-letter-marker-italic="true"', $sanitizedHtml);
         $this->assertStringContainsString('data-letter-marker-underline="true"', $sanitizedHtml);
         $this->assertStringNotContainsString('data-letter-marker-invalid', $sanitizedHtml);
         $this->assertStringContainsString('style="text-align:right"', $sanitizedHtml);
+    }
+
+    public function test_indented_ordered_lists_are_nested_under_their_parent_item(): void
+    {
+        $content = app(LetterTemplateContent::class);
+        $html = '<ol><li>Parent</li><ol><li>Child</li><ol><li>Grandchild</li></ol></ol>'
+            .'<li>Next parent</li></ol>';
+
+        $sanitizedHtml = $content->sanitizeHtml($html);
+        $document = new \DOMDocument('1.0', 'UTF-8');
+        $previousErrorMode = libxml_use_internal_errors(true);
+        try {
+            $document->loadHTML(
+                '<!doctype html><html><body><div id="list-test">'.$sanitizedHtml.'</div></body></html>',
+                LIBXML_NONET,
+            );
+            $container = $document->getElementById('list-test');
+            $this->assertInstanceOf(\DOMElement::class, $container);
+            $topLevelList = $container->firstElementChild;
+            $this->assertInstanceOf(\DOMElement::class, $topLevelList);
+            $parentItem = $topLevelList->firstElementChild;
+            $this->assertInstanceOf(\DOMElement::class, $parentItem);
+            $childList = $parentItem->firstElementChild;
+            $this->assertInstanceOf(\DOMElement::class, $childList);
+            $childItem = $childList->firstElementChild;
+            $this->assertInstanceOf(\DOMElement::class, $childItem);
+            $grandchildList = $childItem->firstElementChild;
+            $this->assertInstanceOf(\DOMElement::class, $grandchildList);
+            $this->assertSame('ol', strtolower($grandchildList->tagName));
+            $this->assertSame('Next parent', trim($topLevelList->lastElementChild->textContent));
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousErrorMode);
+        }
+    }
+
+    public function test_ordered_list_markers_continue_and_hide_empty_nested_containers(): void
+    {
+        $html = '<ol start="4"><li data-letter-list-number="999">Parent<ol><li>Child</li>'
+            .'<li><ol><li>Grandchild</li><li>Next grandchild</li></ol></li><li>Next child</li></ol></li></ol>'
+            .'<p>Unnumbered content</p><ol start="9"><li>Continued item</li></ol>';
+
+        $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+
+        $this->assertStringContainsString('<ol start="4"><li data-letter-list-number="4">Parent', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="4.1">Child</li>', $sanitizedHtml);
+        $this->assertStringContainsString(
+            '<li data-letter-list-number="4.2" data-letter-list-container="true"><ol>',
+            $sanitizedHtml,
+        );
+        $this->assertStringContainsString('<li data-letter-list-number="4.2.1">Grandchild</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="4.2.2">Next grandchild</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="4.3">Next child</li>', $sanitizedHtml);
+        $this->assertStringContainsString(
+            '<ol start="9"><li data-letter-list-number="9">Continued item</li></ol>',
+            $sanitizedHtml,
+        );
+    }
+
+    public function test_docx_ordered_lists_use_hierarchical_decimal_numbering(): void
+    {
+        $temporaryStorage = sys_get_temp_dir().DIRECTORY_SEPARATOR.'syazna-docx-'.Str::random(16);
+        $cacheDirectory = $temporaryStorage.DIRECTORY_SEPARATOR.'framework'.DIRECTORY_SEPARATOR.'cache'.DIRECTORY_SEPARATOR.'data';
+        $this->assertTrue(mkdir($cacheDirectory, 0700, true) || is_dir($cacheDirectory));
+
+        $previousStoragePath = $this->app->storagePath();
+        $this->app->useStoragePath($temporaryStorage);
+        try {
+            $html = '<ol><li>Parent</li><ol><li>Child</li><ol><li>Grandchild</li>'
+                .'<ol><li>Great grandchild</li></ol></ol></ol><li>Next parent</li></ol>'
+                .'<p>Unnumbered content</p><ol start="3"><li>Continued parent</li></ol>';
+            $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+            $docx = app(TemplateDocxRenderer::class)->render($sanitizedHtml);
+            $docxPath = $temporaryStorage.DIRECTORY_SEPARATOR.'numbering.docx';
+            $this->assertSame(\strlen($docx), file_put_contents($docxPath, $docx));
+
+            $archive = new \ZipArchive;
+            if ($archive->open($docxPath) !== true) {
+                $this->fail('The DOCX numbering test document could not be opened.');
+            }
+
+            try {
+                $numberingXml = $archive->getFromName('word/numbering.xml');
+                $documentXml = $archive->getFromName('word/document.xml');
+                $this->assertIsString($numberingXml);
+                $this->assertIsString($documentXml);
+            } finally {
+                $archive->close();
+            }
+
+            $numberingDocument = new \DOMDocument('1.0', 'UTF-8');
+            $this->assertTrue($numberingDocument->loadXML($numberingXml, LIBXML_NONET));
+            $numberingXPath = new \DOMXPath($numberingDocument);
+            $numberingXPath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $abstractNumbers = $numberingXPath->query(
+                '/w:numbering/w:abstractNum[w:lvl[@w:ilvl="0"]/w:numFmt[@w:val="decimal"]]',
+            );
+            $this->assertNotFalse($abstractNumbers);
+            $hierarchicalAbstractNumber = null;
+            foreach ($abstractNumbers as $abstractNumber) {
+                $candidateLevels = $numberingXPath->query('./w:lvl', $abstractNumber);
+                if ($candidateLevels !== false && $candidateLevels->length >= 4) {
+                    $hierarchicalAbstractNumber = $abstractNumber;
+                    break;
+                }
+            }
+            $this->assertInstanceOf(\DOMElement::class, $hierarchicalAbstractNumber);
+            $levels = $numberingXPath->query('./w:lvl', $hierarchicalAbstractNumber);
+            $this->assertNotFalse($levels);
+
+            $levelLabels = [];
+            foreach ($levels as $levelNode) {
+                if (! $levelNode instanceof \DOMElement) {
+                    $this->fail('The DOCX numbering level is invalid.');
+                }
+                $level = $levelNode;
+                $levelIndex = $level->getAttributeNS(
+                    'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+                    'ilvl',
+                );
+                $label = $level->getElementsByTagNameNS(
+                    'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+                    'lvlText',
+                )->item(0);
+                $this->assertInstanceOf(\DOMElement::class, $label);
+                if (! $label instanceof \DOMElement) {
+                    $this->fail('The DOCX numbering label is invalid.');
+                }
+                $levelLabels[$levelIndex] = $label->getAttributeNS(
+                    'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+                    'val',
+                );
+            }
+
+            $this->assertSame([
+                '%1.  ',
+                '%1.%2.  ',
+                '%1.%2.%3.  ',
+                '%1.%2.%3.%4.  ',
+            ], \array_slice($levelLabels, 0, 4));
+
+            $document = new \DOMDocument('1.0', 'UTF-8');
+            $this->assertTrue($document->loadXML($documentXml, LIBXML_NONET));
+            $documentXPath = new \DOMXPath($document);
+            $documentXPath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $paragraphs = $documentXPath->query('/w:document/w:body/w:p');
+            $itemLevels = [];
+            foreach ($paragraphs as $paragraph) {
+                $text = '';
+                foreach ($documentXPath->query('.//w:t', $paragraph) as $textNode) {
+                    $text .= $textNode->textContent;
+                }
+                if (! \in_array(
+                    $text,
+                    ['Parent', 'Child', 'Grandchild', 'Great grandchild', 'Next parent', 'Continued parent'],
+                    true,
+                )) {
+                    continue;
+                }
+
+                $itemLevels[$text] = $documentXPath->evaluate(
+                    'string(./w:pPr/w:numPr/w:ilvl/@w:val)',
+                    $paragraph,
+                );
+            }
+
+            $this->assertSame([
+                'Parent' => '0',
+                'Child' => '1',
+                'Grandchild' => '2',
+                'Great grandchild' => '3',
+                'Next parent' => '0',
+                'Continued parent' => '0',
+            ], $itemLevels);
+            $continuedNumberId = $documentXPath->evaluate(
+                'string(/w:document/w:body/w:p[.//w:t="Continued parent"]/w:pPr/w:numPr/w:numId/@w:val)',
+            );
+            $this->assertNotSame('', $continuedNumberId);
+            $continuedAbstractId = $numberingXPath->evaluate(
+                'string(/w:numbering/w:num[@w:numId="'.$continuedNumberId.'"]/w:abstractNumId/@w:val)',
+            );
+            $continuedStart = $numberingXPath->evaluate(
+                'string(/w:numbering/w:abstractNum[@w:abstractNumId="'.$continuedAbstractId.'"]/w:lvl[@w:ilvl="0"]/w:start/@w:val)',
+            );
+            $this->assertSame('3', $continuedStart);
+        } finally {
+            $this->app->useStoragePath($previousStoragePath);
+            File::deleteDirectory($temporaryStorage);
+        }
     }
 
     public function test_used_member_data_field_requires_a_saved_recipient_value(): void
@@ -804,6 +1230,7 @@ class ExampleTest extends TestCase
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
         $recipient = User::factory()->create(['status' => 'active']);
         $this->giveMembership($recipient, $organizationId);
         $recipientMembershipId = $this->membershipId($recipient, $organizationId);
@@ -1291,7 +1718,7 @@ class ExampleTest extends TestCase
         $this->get('/administration/workspace')->assertNotFound();
     }
 
-    public function test_member_permission_overrides_allow_deny_and_restore_role_defaults(): void
+    public function test_internal_members_keep_full_access_despite_role_permission_overrides(): void
     {
         $admin = User::factory()->create(['status' => 'active']);
         $organizationId = $this->createOrganization();
@@ -1363,7 +1790,7 @@ class ExampleTest extends TestCase
             ->withSession(['letter.organization_id' => $organizationId])
             ->get(route('admin.activity'))
             ->assertOk();
-        $this->get(route('templates.index'))->assertForbidden();
+        $this->get(route('templates.index'))->assertOk();
 
         $permissionSelections['letter.templates.view'] = 'inherit';
         $permissionSelections['letter.activity.view'] = 'inherit';
@@ -1377,7 +1804,7 @@ class ExampleTest extends TestCase
         $this->actingAs($member)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get(route('admin.activity'))
-            ->assertForbidden();
+            ->assertOk();
         $this->get(route('templates.index'))->assertOk();
         $this->assertDatabaseMissing('letter_member_permission_overrides', [
             'organization_id' => $organizationId,
@@ -1755,6 +2182,7 @@ class ExampleTest extends TestCase
             'is_super_admin' => true,
         ]);
         $organizationId = $this->createOrganization();
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
 
         $this->actingAs($superAdmin)
             ->withSession(['letter.organization_id' => $organizationId])
@@ -1784,6 +2212,73 @@ class ExampleTest extends TestCase
         ], 'core');
     }
 
+    public function test_super_admin_can_filter_organizations_by_reference_code_status_industry_and_plan(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $organizationId = $this->createOrganization('reference-parent');
+        $otherOrganizationId = $this->createOrganization('inactive-services');
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
+        DB::connection('core')->table('organizations')->where('id', $organizationId)->update([
+            'name' => 'Reference Parent',
+            'industry' => 'Education',
+            'plan' => 'standalone',
+        ]);
+        DB::connection('core')->table('organizations')->where('id', $otherOrganizationId)->update([
+            'name' => 'Inactive Services',
+            'industry' => 'Services',
+            'status' => 'inactive',
+            'plan' => 'outsourcing',
+        ]);
+
+        $matchingSubsidiaryId = $this->createSubOrganization($otherOrganizationId, 'Matching Branch');
+        $this->createSubOrganization($otherOrganizationId, 'Unrelated Branch');
+        $entityCodes = app(LetterEntityCodeResolver::class)->allCodes();
+        $organizationCode = $entityCodes['organization:'.$organizationId];
+        $matchingSubsidiaryCode = $entityCodes['sub_organization:'.$matchingSubsidiaryId];
+
+        $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationId]);
+
+        $organizationSearchHtml = $this->get('/syazna/organizations?'.http_build_query([
+            'search' => $organizationCode,
+        ]))
+            ->assertOk()
+            ->getContent();
+        $this->assertSame(1, substr_count($organizationSearchHtml, 'class="organization-management-card"'));
+        $this->assertStringContainsString($organizationCode, $organizationSearchHtml);
+
+        $subsidiarySearchHtml = $this->get('/syazna/organizations?'.http_build_query([
+            'search' => $matchingSubsidiaryCode,
+        ]))
+            ->assertOk()
+            ->assertSee('Matching Branch')
+            ->getContent();
+        $this->assertSame(1, substr_count($subsidiarySearchHtml, 'class="organization-management-card"'));
+        $this->assertSame(1, substr_count($subsidiarySearchHtml, 'class="subsidiary-management-row"'));
+        $this->assertStringContainsString($matchingSubsidiaryCode, $subsidiarySearchHtml);
+
+        $this->get('/syazna/organizations?'.http_build_query([
+            'status' => 'inactive',
+            'industry' => 'Services',
+            'plan' => 'outsourcing',
+        ]))
+            ->assertOk()
+            ->assertSee('Inactive Services')
+            ->assertSee('Filtered results')
+            ->assertDontSee('No organizations match these filters');
+
+        $this->get('/syazna/organizations?'.http_build_query([
+            'status' => 'active',
+            'industry' => 'Services',
+            'plan' => 'outsourcing',
+        ]))
+            ->assertOk()
+            ->assertSee('No organizations match these filters')
+            ->assertSee('Reset filters');
+    }
+
     public function test_super_admin_can_update_organization_profile_status_and_multiple_states(): void
     {
         $superAdmin = User::factory()->create([
@@ -1792,9 +2287,11 @@ class ExampleTest extends TestCase
         ]);
         $organizationId = $this->createOrganization();
         $anotherOrganizationId = $this->createOrganization();
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
+        $this->giveMembership($superAdmin, $anotherOrganizationId, role: 'employee');
 
         $this->actingAs($superAdmin)
-            ->withSession(['letter.organization_id' => $organizationId])
+            ->withSession(['letter.organization_id' => $anotherOrganizationId])
             ->put('/syazna/organizations/'.$organizationId, [
                 'name' => 'Updated Shared Organization',
                 'slug' => 'updated-shared-organization',
@@ -1821,7 +2318,6 @@ class ExampleTest extends TestCase
             'state_code' => 'KUL',
         ], 'core');
 
-        $this->withSession(['letter.organization_id' => $anotherOrganizationId]);
         $this->patch('/syazna/organizations/'.$organizationId.'/status')
             ->assertRedirectToRoute('syazna.organizations.index');
         $this->assertDatabaseHas('organizations', [
@@ -1837,6 +2333,7 @@ class ExampleTest extends TestCase
             'is_super_admin' => true,
         ]);
         $organizationId = $this->createOrganization();
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
         DB::connection('core')->table('organizations')->where('id', $organizationId)->update([
             'plan' => 'standalone',
             'default_locale' => 'ms',
@@ -1896,7 +2393,7 @@ class ExampleTest extends TestCase
         ], 'core');
     }
 
-    public function test_letter_member_management_can_add_existing_members_and_edit_them(): void
+    public function test_internal_members_can_create_admin_memberships_and_update_roles(): void
     {
         $hr = User::factory()->create(['status' => 'active']);
         $organizationId = $this->createOrganization();
@@ -1989,9 +2486,14 @@ class ExampleTest extends TestCase
                 'status' => 'active',
                 'join_date' => $joinDate,
             ])
-            ->assertSessionHasErrors('role');
+            ->assertRedirectToRoute('admin.members');
 
-        $this->assertDatabaseCount('memberships', 3, 'core');
+        $this->assertDatabaseHas('memberships', [
+            'user_id' => $anotherMember->getAuthIdentifier(),
+            'organization_id' => $organizationId,
+            'role' => 'admin',
+        ], 'core');
+        $this->assertDatabaseCount('memberships', 4, 'core');
 
         $updatePayload = [
             'name' => $member->name,
@@ -2010,7 +2512,11 @@ class ExampleTest extends TestCase
         ], 'core');
 
         $this->put('/administration/members/'.$membershipId, array_merge($updatePayload, ['role' => 'admin']))
-            ->assertSessionHasErrors('role');
+            ->assertRedirectToRoute('admin.members');
+        $this->assertDatabaseHas('memberships', [
+            'id' => $membershipId,
+            'role' => 'admin',
+        ], 'core');
     }
 
     public function test_member_editor_is_staged_and_reopens_the_step_with_validation_errors(): void
@@ -2198,126 +2704,112 @@ class ExampleTest extends TestCase
         ], 'letter');
     }
 
-    public function test_only_super_admins_can_switch_the_managed_organization(): void
+    public function test_non_internal_users_cannot_access_pages_or_switch_organizations(): void
     {
+        $organizationId = $this->createOrganization('non-internal', isInternal: false);
+        $targetOrganizationId = $this->createOrganization('another-non-internal', isInternal: false);
         $user = User::factory()->create(['status' => 'active']);
-        $firstOrganizationId = $this->createOrganization();
-        $secondOrganizationId = $this->createOrganization();
-        $otherOrganizationId = $this->createOrganization();
-        $this->giveMembership($user, $firstOrganizationId);
-        $this->giveMembership($user, $secondOrganizationId, role: 'hr');
+        $this->giveMembership($user, $organizationId);
+
+        $this->from('/login')
+            ->post('/login', [
+                'email' => $user->email,
+                'password' => 'password',
+            ])
+            ->assertRedirect('/access-denied');
+
+        $this->assertGuest();
+        $this->get('/access-denied')
+            ->assertOk()
+            ->assertSee("You don't have access to Syazna Letter");
+        $this->actingAs($user)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get('/templates/create')
+            ->assertRedirect('/access-denied');
+        $this->assertGuest();
 
         $this->actingAs($user)
-            ->withSession(['letter.organization_id' => $firstOrganizationId])
-            ->get('/')
-            ->assertOk()
-            ->assertSee('Organization workspace')
-            ->assertDontSee('data-organization-switcher', false);
-
-        $this->post('/organizations/switch', ['organization_id' => $secondOrganizationId])
-            ->assertForbidden()
-            ->assertSessionHas('letter.organization_id', $firstOrganizationId);
-
-        $this->post('/organizations/switch', ['organization_id' => $otherOrganizationId])
-            ->assertForbidden()
-            ->assertSessionHas('letter.organization_id', $firstOrganizationId);
-
-        $superAdmin = User::factory()->create([
-            'status' => 'active',
-            'is_super_admin' => true,
-        ]);
-        $this->actingAs($superAdmin)
-            ->withSession(['letter.organization_id' => $firstOrganizationId])
-            ->get('/')
-            ->assertOk()
-            ->assertSee('Switch organization')
-            ->assertSee('data-organization-switcher', false)
-            ->assertSee('organization-switcher--sidebar', false)
-            ->assertSee('organization-switcher--mobile', false)
-            ->assertDontSee('name="redirect"', false)
-            ->assertSee('type="module"', false);
-
-        $this->post('/organizations/switch', ['organization_id' => $secondOrganizationId])
-            ->assertRedirect('/')
-            ->assertSessionHas('letter.organization_id', $secondOrganizationId);
-
-        $this->post('/organizations/switch', [
-            'organization_id' => $firstOrganizationId,
-            'redirect' => '/administration/access?tab=overview',
-        ])
-            ->assertRedirect('/')
-            ->assertSessionHas('letter.organization_id', $firstOrganizationId);
-
-        $this->post('/organizations/switch', [
-            'organization_id' => $secondOrganizationId,
-            'redirect' => 'https://example.com',
-        ])
-            ->assertRedirect('/')
-            ->assertSessionHas('letter.organization_id', $secondOrganizationId);
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->post('/organizations/switch', ['organization_id' => $targetOrganizationId])
+            ->assertRedirect('/access-denied');
+        $this->assertGuest();
     }
 
-    public function test_a_super_admin_can_sign_in_to_an_active_organization_without_membership(): void
+    public function test_internal_organization_members_can_sign_in_and_manage_any_active_organization(): void
+    {
+        $internalOrganizationId = $this->createOrganization('internal-operators');
+        $targetOrganizationId = $this->createOrganization('internal-target', isInternal: false);
+        $this->assertFalse((bool) DB::connection('core')->table('organizations')
+            ->where('id', $targetOrganizationId)
+            ->value('is_internal'));
+        $user = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($user, $internalOrganizationId, role: 'employee');
+
+        $this->from('/login')
+            ->post('/login', [
+                'email' => $user->email,
+                'password' => 'password',
+            ])
+            ->assertRedirect('/');
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame($internalOrganizationId, session('letter.organization_id'));
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('Internal operator')
+            ->assertSee('data-organization-switcher', false);
+        $this->get('/administration/access')->assertOk();
+        $this->get('/syazna/organizations')->assertOk();
+        $this->get('/maintenance')->assertOk();
+
+        $this->post('/organizations/switch', [
+            'organization_id' => $targetOrganizationId,
+        ])
+            ->assertRedirect('/')
+            ->assertSessionHas('letter.organization_id', $targetOrganizationId);
+
+        $this->get('/templates/create')->assertOk();
+        $this->get('/administration/members')->assertOk();
+    }
+
+    public function test_super_admin_without_internal_membership_is_denied(): void
     {
         $user = User::factory()->create([
             'status' => 'active',
             'is_super_admin' => true,
         ]);
-        $organizationId = $this->createOrganization();
+        $organizationId = $this->createOrganization('super-admin-non-internal', isInternal: false);
+        $this->giveMembership($user, $organizationId);
 
         $this->withSession([
             'letter.requested_organization_id' => $organizationId,
         ])->post('/login', [
             'email' => $user->email,
             'password' => 'password',
-        ])->assertRedirect('/');
+        ])->assertRedirect('/access-denied');
 
-        $this->assertAuthenticatedAs($user);
-        $this->assertSame($organizationId, session('letter.organization_id'));
-        $this->get('/account')->assertOk()->assertSee('Super administrator');
-        $this->get('/')->assertOk()->assertSee('data-organization-switcher', false);
+        $this->assertGuest();
+        $this->get('/access-denied')->assertOk();
     }
 
-    public function test_system_maintenance_is_super_admin_only_and_catalog_changes_are_audited(): void
+    public function test_internal_users_can_manage_maintenance_catalogs_and_audit_changes(): void
     {
         $organizationId = $this->createOrganization();
-        $member = User::factory()->create(['status' => 'active']);
-        $this->giveMembership($member, $organizationId, role: 'admin');
+        $outsideOrganizationId = $this->createOrganization('outside-maintenance', isInternal: false);
+        $nonInternalUser = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($nonInternalUser, $outsideOrganizationId, role: 'admin');
 
-        $this->actingAs($member)
-            ->withSession(['letter.organization_id' => $organizationId])
-            ->get('/')
-            ->assertOk()
-            ->assertDontSee('Maintenance');
-        $this->get('/maintenance')->assertForbidden();
-
-        $this->post('/maintenance/categories', [
-            'name' => 'Restricted',
-        ])->assertForbidden();
-        $this->put('/maintenance/categories/employment-changes', [
-            'name' => 'Employment',
-        ])->assertForbidden();
-        $this->patch('/maintenance/categories/employment-changes/status', [
-            'is_active' => false,
-        ])->assertForbidden();
-        $this->post('/maintenance/types', [
-            'category_id' => 'employment-changes',
-            'name' => 'Blocked',
-        ])->assertForbidden();
-        $this->put('/maintenance/types/offer', [
-            'category_id' => 'recruitment-onboarding',
-            'name' => 'Offer',
-        ])->assertForbidden();
-        $this->patch('/maintenance/types/offer/status', [
-            'is_active' => false,
-        ])->assertForbidden();
-        $this->patch('/maintenance/system-mode', [
-            'enabled' => true,
-        ])->assertForbidden();
+        $this->actingAs($nonInternalUser)
+            ->withSession(['letter.organization_id' => $outsideOrganizationId])
+            ->get('/maintenance')
+            ->assertRedirect('/access-denied');
+        $this->assertGuest();
 
         $superAdmin = User::factory()->create([
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
         $maintenancePage = $this->actingAs($superAdmin)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/maintenance')
@@ -2410,6 +2902,7 @@ class ExampleTest extends TestCase
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
         $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationId]);
 
         $this->get('/maintenance?drawer=create-category')
@@ -2542,6 +3035,7 @@ class ExampleTest extends TestCase
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
         $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationId])
             ->get('/maintenance')
             ->assertOk()
@@ -2559,6 +3053,7 @@ class ExampleTest extends TestCase
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationA, role: 'employee');
 
         $this->actingAs($superAdmin)->withSession(['letter.organization_id' => $organizationA]);
         $this->post('/maintenance/categories', [
@@ -2747,7 +3242,7 @@ class ExampleTest extends TestCase
         $this->from('/templates/create')
             ->post('/templates', [
                 'title' => 'Foreign scope template',
-                    'scope' => $foreignSubsidiary,
+                'scope' => $foreignSubsidiary,
                 'letter_type_id' => 'offer',
                 'fields_json' => '[]',
                 'body_html' => '<p>Invalid scope</p>',
@@ -2911,6 +3406,7 @@ class ExampleTest extends TestCase
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
 
         $this->actingAs($superAdmin)
             ->withSession(['letter.organization_id' => $organizationId])
@@ -2963,7 +3459,7 @@ class ExampleTest extends TestCase
         ], 'letter');
     }
 
-    public function test_members_can_sign_in_during_maintenance_but_only_see_the_maintenance_page(): void
+    public function test_internal_members_can_access_all_pages_during_maintenance(): void
     {
         $organizationId = $this->createOrganization();
         $member = User::factory()->create([
@@ -2987,15 +3483,12 @@ class ExampleTest extends TestCase
                 'password' => 'maintenance-password',
             ])
             ->assertOk()
-            ->assertSee('System under maintenance')
-            ->assertSee('this organization workspace is restricted to Super Admins');
+            ->assertSee('Welcome, '.$member->name);
 
         $this->assertAuthenticatedAs($member);
-        $this->get('/templates')->assertRedirectToRoute('system.maintenance');
+        $this->get('/templates')->assertOk();
         $this->get('/system-maintenance')
-            ->assertOk()
-            ->assertSee('Please check back soon.')
-            ->assertSee('Sign out');
+            ->assertRedirectToRoute('home');
 
         $this->post('/logout')->assertRedirectToRoute('login');
         $this->assertGuest();
@@ -3011,6 +3504,7 @@ class ExampleTest extends TestCase
             'status' => 'active',
             'is_super_admin' => true,
         ]);
+        $this->giveMembership($superAdmin, $organizationId, role: 'employee');
         $this->actingAs($superAdmin)
             ->withSession(['letter.organization_id' => $organizationId])
             ->patch('/maintenance/types/offer/status', ['is_active' => false])
@@ -3050,7 +3544,7 @@ class ExampleTest extends TestCase
         $this->assertSame('Offer', $displayType->name);
     }
 
-    public function test_organization_settings_page_is_removed_and_organization_management_remains_super_admin_only(): void
+    public function test_internal_users_can_manage_organizations_but_unassociated_super_admins_cannot(): void
     {
         $organizationId = $this->createOrganization();
         $this->createSubOrganization($organizationId, 'North Division');
@@ -3062,7 +3556,10 @@ class ExampleTest extends TestCase
             ->get('/syazna/organization-settings')
             ->assertNotFound();
 
-        $this->get('/syazna/organizations')->assertForbidden();
+        $this->get('/syazna/organizations')
+            ->assertOk()
+            ->assertSee('Organizations')
+            ->assertSee('Add organization');
 
         $superAdmin = User::factory()->create([
             'status' => 'active',
@@ -3075,12 +3572,7 @@ class ExampleTest extends TestCase
             ->assertNotFound();
 
         $this->get('/syazna/organizations')
-            ->assertOk()
-            ->assertSee('Organizations')
-            ->assertSee('Add organization')
-            ->assertSee('Reference code')
-            ->assertSee('LTO')
-            ->assertSee('ND');
+            ->assertRedirect('/access-denied');
     }
 
     public function test_department_management_respects_owner_scope_and_assigned_members(): void
@@ -3148,10 +3640,10 @@ class ExampleTest extends TestCase
         $this->actingAs($employee)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/administration/departments')
-            ->assertForbidden();
+            ->assertOk();
     }
 
-    public function test_generated_letter_tracking_is_organization_scoped_and_downloads_private_files(): void
+    public function test_internal_members_can_view_organization_generated_letters(): void
     {
         $hr = User::factory()->create(['status' => 'active']);
         $organizationId = $this->createOrganization();
@@ -3213,6 +3705,8 @@ class ExampleTest extends TestCase
             ->assertDontSee('<th>Category</th>', false)
             ->assertDontSee('<th>Format</th>', false)
             ->assertSee('View')
+            ->assertSee('Download')
+            ->assertDontSee('Regenerate PDF')
             ->assertSee(route('generated-letters.preview', $letterId))
             ->assertDontSee('Other recipient')
             ->assertDontSee('field value secret')
@@ -3232,9 +3726,10 @@ class ExampleTest extends TestCase
         $this->actingAs($member)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/generated-letters')
-            ->assertForbidden();
+            ->assertOk();
         $this->get('/generated-letters/'.$letterId.'/view')
-            ->assertNotFound();
+            ->assertOk()
+            ->assertStreamedContent('private PDF');
     }
 
     public function test_login_rejects_a_user_without_active_organization_access(): void
@@ -3246,10 +3741,10 @@ class ExampleTest extends TestCase
                 'email' => $user->email,
                 'password' => 'password',
             ])
-            ->assertRedirect('/login')
-            ->assertSessionHasErrors('email');
+            ->assertRedirect('/access-denied');
 
         $this->assertGuest();
+        $this->get('/access-denied')->assertOk();
     }
 
     public function test_inactive_memberships_cannot_access_letter(): void
@@ -3260,7 +3755,8 @@ class ExampleTest extends TestCase
 
         $this->actingAs($user)
             ->get('/')
-            ->assertForbidden();
+            ->assertRedirect('/access-denied');
+        $this->assertGuest();
     }
 
     public function test_template_list_only_shows_records_in_the_active_organization(): void
@@ -3291,7 +3787,7 @@ class ExampleTest extends TestCase
             ->assertDontSee('Other organization template');
     }
 
-    public function test_employee_cannot_create_a_template(): void
+    public function test_internal_members_can_create_templates_regardless_of_membership_role(): void
     {
         $user = User::factory()->create(['status' => 'active']);
         $organizationId = $this->createOrganization();
@@ -3300,7 +3796,7 @@ class ExampleTest extends TestCase
         $this->actingAs($user)
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/templates/create')
-            ->assertForbidden();
+            ->assertOk();
     }
 
     public function test_hr_can_create_a_draft_template_without_selecting_its_organization(): void
@@ -3759,6 +4255,20 @@ class ExampleTest extends TestCase
             $table->unique(['organization_id', 'scope_key', 'issue_year']);
         });
 
+        $schema->create('letter_entity_codes', function (Blueprint $table): void {
+            $table->string('entity_type', 32);
+            $table->char('entity_id', 26);
+            $table->string('code', 512)->unique();
+            $table->timestamp('created_at')->nullable();
+            $table->primary(['entity_type', 'entity_id']);
+        });
+
+        $schema->create('letter_entity_code_allocator', function (Blueprint $table): void {
+            $table->unsignedTinyInteger('id')->primary();
+            $table->timestamp('created_at')->nullable();
+        });
+        DB::connection('letter')->table('letter_entity_code_allocator')->insert(['id' => 1]);
+
         $schema->create('letter_requests', function (Blueprint $table): void {
             $table->char('id', 26)->primary();
             $table->char('organization_id', 26);
@@ -3879,6 +4389,7 @@ class ExampleTest extends TestCase
             $table->string('slug')->nullable();
             $table->string('industry')->nullable();
             $table->string('status')->default('active');
+            $table->boolean('is_internal')->default(false);
             $table->string('plan')->default('outsourcing');
             $table->string('default_locale')->default('en');
             $table->boolean('require_2fa_for_admin_hr')->default(true);
@@ -3972,7 +4483,7 @@ class ExampleTest extends TestCase
         });
     }
 
-    private function createOrganization(string $slug = 'letter-test-organization'): string
+    private function createOrganization(string $slug = 'letter-test-organization', bool $isInternal = true): string
     {
         $id = (string) Str::ulid();
         $now = now();
@@ -3982,6 +4493,7 @@ class ExampleTest extends TestCase
             'name' => 'Letter Test Organization',
             'slug' => $slug,
             'status' => 'active',
+            'is_internal' => $isInternal,
             'state_code' => 'SGR',
             'created_at' => $now,
             'updated_at' => $now,

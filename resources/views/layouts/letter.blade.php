@@ -57,6 +57,8 @@
             'Images must be no larger than 2400 × 2400 pixels.' => __('Images must be no larger than 2400 × 2400 pixels.'),
             'This is not a valid image file.' => __('This is not a valid image file.'),
             'The image could not be read.' => __('The image could not be read.'),
+            'A numbered list could not be created at the current selection.' => __('A numbered list could not be created at the current selection.'),
+            'No previous numbered list was found; the current list number was kept.' => __('No previous numbered list was found; the current list number was kept.'),
         ];
     @endphp
     <script>
@@ -84,9 +86,12 @@
         $userName = $identity['user']['name'];
         $userInitial = mb_strtoupper(mb_substr($userName, 0, 1));
         $membershipRole = $identity['membership']['role'] ?? null;
+        $isGlobalAdministrator = app(\App\Support\LetterPermissions::class)->isGlobalAdministrator($identity);
         $userRole = $membershipRole
             ? __(str($membershipRole)->replace('_', ' ')->title()->toString())
-            : ($identity['user']['is_super_admin'] ? __('Super administrator') : __('Member'));
+            : ($identity['user']['is_internal']
+                ? __('Internal operator')
+                : ($identity['user']['is_super_admin'] ? __('Super administrator') : __('Member')));
         $navigationGroups = [
             [
                 'label' => __('MAIN'),
@@ -110,6 +115,7 @@
                 'label' => __('SYAZNA'),
                 'items' => [
                     ['label' => __('Organizations'), 'route' => 'syazna.organizations.index', 'match' => 'syazna.organizations.*', 'icon' => 'building', 'permission' => 'letter.organization.settings.manage'],
+                    ['label' => __('Super admin'), 'route' => 'syazna.super-admin.index', 'match' => 'syazna.super-admin.*', 'icon' => 'shield', 'permission' => 'letter.super-admin'],
                     ['label' => __('Maintenance'), 'route' => 'maintenance.index', 'match' => 'maintenance.*', 'icon' => 'settings', 'permission' => 'letter.system.maintenance'],
                     ['label' => __('Help & support'), 'route' => 'help', 'match' => 'help', 'icon' => 'help'],
                 ],
@@ -134,7 +140,7 @@
                     <span class="brand-name">syazna<span>letter</span></span>
                 </a>
 
-                @if ($identity['user']['is_super_admin'])
+                @if ($isGlobalAdministrator)
                     <x-organization-switcher
                         :organizations="$identity['organizations']"
                         :current-organization="$identity['organization']"
@@ -274,7 +280,7 @@
                     </span>
                     <span class="brand-name">syazna<span>letter</span></span>
                 </a>
-                @if ($identity['user']['is_super_admin'])
+                @if ($isGlobalAdministrator)
                     <x-organization-switcher
                         :organizations="$identity['organizations']"
                         :current-organization="$identity['organization']"
@@ -384,5 +390,27 @@
             </form>
         </x-slot>
     </x-slide-over>
+
+    <div class="file-operation-overlay" data-file-operation-overlay hidden role="dialog" aria-modal="true"
+        aria-labelledby="file-operation-title" tabindex="-1"
+        data-error-message="{{ __('Unable to download the file. Please try again.') }}"
+        data-validation-message="{{ __('Please review these errors and try again.') }}"
+        data-receiving-message="{{ __('Downloading generated file…') }}"
+        data-success-message="{{ __('Download started.') }}">
+        <section class="file-operation-dialog">
+            <h2 id="file-operation-title" data-file-operation-heading></h2>
+            <p class="file-operation-status" data-file-operation-status role="status" aria-live="polite" aria-atomic="true"></p>
+            <div class="file-operation-progress-row">
+                <progress class="file-operation-progress" data-file-operation-progress max="100"
+                    aria-label="{{ __('Download progress') }}"></progress>
+                <span data-file-operation-percent></span>
+            </div>
+            <div class="file-operation-error" data-file-operation-error-panel hidden>
+                <p data-file-operation-error role="alert"></p>
+                <ul data-file-operation-error-list></ul>
+                <button class="secondary-button" type="button" data-file-operation-close>{{ __('Close') }}</button>
+            </div>
+        </section>
+    </div>
 </body>
 </html>

@@ -12,15 +12,54 @@
     <button class="action-button" type="button" data-slide-over-open="organization-setup">{{ __('Add organization') }}</button>
 </section>
 
+<form class="filter-panel organization-filter-panel" method="get" action="{{ route('syazna.organizations.index') }}">
+    <div class="filter-search">
+        <label class="sr-only" for="organization-search">{{ __('Search organizations') }}</label>
+        <input class="form-input" id="organization-search" name="search" value="{{ $filters['search'] ?? '' }}" placeholder="{{ __('Search name, slug, reference code, or industry') }}">
+    </div>
+    <label class="sr-only" for="organization-status-filter">{{ __('Filter by status') }}</label>
+    <select class="form-input" id="organization-status-filter" name="status">
+        <option value="">{{ __('All statuses') }}</option>
+        @foreach (['active' => 'Active', 'inactive' => 'Inactive'] as $value => $label)
+            <option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ __($label) }}</option>
+        @endforeach
+    </select>
+    <label class="sr-only" for="organization-industry-filter">{{ __('Filter by industry') }}</label>
+    <select class="form-input" id="organization-industry-filter" name="industry">
+        <option value="">{{ __('All industries') }}</option>
+        @foreach ($industries as $industry)
+            <option value="{{ $industry }}" @selected(($filters['industry'] ?? '') === $industry)>{{ $industry }}</option>
+        @endforeach
+    </select>
+    <label class="sr-only" for="organization-plan-filter">{{ __('Filter by plan') }}</label>
+    <select class="form-input" id="organization-plan-filter" name="plan">
+        <option value="">{{ __('All plans') }}</option>
+        @foreach (['outsourcing' => 'Outsourcing', 'standalone' => 'Standalone'] as $value => $label)
+            <option value="{{ $value }}" @selected(($filters['plan'] ?? '') === $value)>{{ __($label) }}</option>
+        @endforeach
+    </select>
+    <a class="secondary-button filter-reset" href="{{ route('syazna.organizations.index') }}">{{ __('Reset filters') }}</a>
+</form>
+
 <section class="data-card">
     <div class="data-card-toolbar">
         <span>{{ number_format($organizations->count()) }} {{ trans_choice('{1} organization|[2,*] organizations', $organizations->count()) }}</span>
-        <span>{{ __('Super administrator') }}</span>
+        @if ($hasFilters)
+            <span>{{ __('Filtered results') }}</span>
+        @else
+            <span>{{ __('Super administrator') }}</span>
+        @endif
     </div>
     @if ($organizations->isEmpty())
         <div class="empty-state page-empty-state">
-            <h2>{{ __('No organizations') }}</h2>
-            <p>{{ __('Create an organization to start managing its Letter workspace.') }}</p>
+            @if ($hasFilters)
+                <h2>{{ __('No organizations match these filters') }}</h2>
+                <p>{{ __('Adjust or reset the filters to see organizations.') }}</p>
+                <a class="text-action" href="{{ route('syazna.organizations.index') }}">{{ __('Reset filters') }}</a>
+            @else
+                <h2>{{ __('No organizations') }}</h2>
+                <p>{{ __('Create an organization to start managing its Letter workspace.') }}</p>
+            @endif
         </div>
     @else
         <div class="organization-management-list">
@@ -74,49 +113,58 @@
                         @endforelse
                     </div>
 
-                    <div class="organization-management-subsidiaries">
-                        <div class="organization-management-subsidiary-heading">
-                            <div>
-                                <h3>{{ __('Subsidiaries') }}</h3>
-                                <span>{{ number_format($organization->subsidiaries->count()) }} {{ trans_choice('{1} subsidiary|[2,*] subsidiaries', $organization->subsidiaries->count()) }}</span>
-                            </div>
+                    <details class="organization-management-subsidiaries">
+                        <summary class="organization-management-subsidiary-heading">
+                            <span class="organization-management-subsidiary-heading-copy">
+                                <span class="organization-management-subsidiary-heading-title" role="heading" aria-level="3">{{ __('Subsidiaries') }}</span>
+                                <span class="organization-management-subsidiary-count">{{ number_format($organization->visible_subsidiaries->count()) }} {{ trans_choice('{1} subsidiary|[2,*] subsidiaries', $organization->visible_subsidiaries->count()) }}</span>
+                            </span>
+                            <span class="organization-management-subsidiary-toggle">
+                                <span class="organization-management-subsidiary-toggle-closed">{{ __('Show subsidiaries') }}</span>
+                                <span class="organization-management-subsidiary-toggle-open">{{ __('Hide subsidiaries') }}</span>
+                                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                    <path d="m5 7.5 5 5 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </span>
+                        </summary>
+                        <div class="organization-management-subsidiary-content">
+                            @forelse ($organization->visible_subsidiaries as $subsidiary)
+                                <div class="subsidiary-management-row">
+                                    <div>
+                                        <div class="subsidiary-management-title">
+                                            <strong>{{ $subsidiary->name }}</strong>
+                                            <span class="status-pill {{ $subsidiary->status === 'active' ? 'status-pill-active' : 'status-pill-inactive' }}">{{ __(ucfirst($subsidiary->status)) }}</span>
+                                        </div>
+                                        <p class="organization-management-meta">
+                                            <span>{{ $subsidiary->slug }}</span>
+                                            <span>{{ __('Reference code') }}: <strong>{{ $subsidiary->letter_entity_code }}</strong></span>
+                                            <span>{{ __($subsidiary->plan === 'standalone' ? 'Standalone' : 'Outsourcing') }}</span>
+                                            @if ($subsidiary->industry)
+                                                <span>{{ $subsidiary->industry }}</span>
+                                            @endif
+                                        </p>
+                                        <div class="organization-management-states">
+                                            @forelse ($subsidiary->states as $state)
+                                                <span class="state-chip"><abbr title="{{ $state->name }}">{{ $state->code }}</abbr></span>
+                                            @empty
+                                                <span class="muted-copy">{{ __('No states assigned') }}</span>
+                                            @endforelse
+                                        </div>
+                                    </div>
+                                    <div class="organization-management-actions">
+                                        <a class="text-action" href="{{ route('syazna.organizations.index', ['drawer' => 'subsidiary-edit', 'organization_id' => $organization->id, 'sub_organization_id' => $subsidiary->id]) }}">{{ __('Edit') }}</a>
+                                        <form method="post" action="{{ route('syazna.organizations.subsidiaries.status', [$organization->id, $subsidiary->id]) }}">
+                                            @csrf
+                                            @method('PATCH')
+                                            <button class="text-action" type="submit">{{ __($subsidiary->status === 'active' ? 'Deactivate' : 'Activate') }}</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            @empty
+                                <p class="muted-copy">{{ __('No subsidiaries have been added.') }}</p>
+                            @endforelse
                         </div>
-                        @forelse ($organization->subsidiaries as $subsidiary)
-                            <div class="subsidiary-management-row">
-                                <div>
-                                    <div class="subsidiary-management-title">
-                                        <strong>{{ $subsidiary->name }}</strong>
-                                        <span class="status-pill {{ $subsidiary->status === 'active' ? 'status-pill-active' : 'status-pill-inactive' }}">{{ __(ucfirst($subsidiary->status)) }}</span>
-                                    </div>
-                                    <p class="organization-management-meta">
-                                        <span>{{ $subsidiary->slug }}</span>
-                                        <span>{{ __('Reference code') }}: <strong>{{ $subsidiary->letter_entity_code }}</strong></span>
-                                        <span>{{ __($subsidiary->plan === 'standalone' ? 'Standalone' : 'Outsourcing') }}</span>
-                                        @if ($subsidiary->industry)
-                                            <span>{{ $subsidiary->industry }}</span>
-                                        @endif
-                                    </p>
-                                    <div class="organization-management-states">
-                                        @forelse ($subsidiary->states as $state)
-                                            <span class="state-chip"><abbr title="{{ $state->name }}">{{ $state->code }}</abbr></span>
-                                        @empty
-                                            <span class="muted-copy">{{ __('No states assigned') }}</span>
-                                        @endforelse
-                                    </div>
-                                </div>
-                                <div class="organization-management-actions">
-                                    <a class="text-action" href="{{ route('syazna.organizations.index', ['drawer' => 'subsidiary-edit', 'organization_id' => $organization->id, 'sub_organization_id' => $subsidiary->id]) }}">{{ __('Edit') }}</a>
-                                    <form method="post" action="{{ route('syazna.organizations.subsidiaries.status', [$organization->id, $subsidiary->id]) }}">
-                                        @csrf
-                                        @method('PATCH')
-                                        <button class="text-action" type="submit">{{ __($subsidiary->status === 'active' ? 'Deactivate' : 'Activate') }}</button>
-                                    </form>
-                                </div>
-                            </div>
-                        @empty
-                            <p class="muted-copy">{{ __('No subsidiaries have been added.') }}</p>
-                        @endforelse
-                    </div>
+                    </details>
                 </article>
             @endforeach
         </div>

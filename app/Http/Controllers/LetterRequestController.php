@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\LetterTemplate;
 use App\Support\LetterDocumentRenderer;
+use App\Support\LetterPermissions;
 use App\Support\LetterReferenceNumberGenerator;
 use App\Support\LetterTemplateContent;
 use App\Support\LetterTypeCatalog;
@@ -265,9 +266,9 @@ class LetterRequestController extends Controller
         ]);
 
         $membershipId = $identity['membership']['id'] ?? null;
-        $superAdminWithoutMembership = ($identity['user']['is_super_admin'] ?? false) === true
+        $globalAdministratorWithoutMembership = app(LetterPermissions::class)->isGlobalAdministrator($identity)
             && $membershipId === null;
-        abort_unless(\is_string($membershipId) || $superAdminWithoutMembership, 403);
+        abort_unless(\is_string($membershipId) || $globalAdministratorWithoutMembership, 403);
         $organizationId = $identity['organization']['id'];
         $subOrganizationId = $validated['sub_organization_id'] === 'organization'
             ? null

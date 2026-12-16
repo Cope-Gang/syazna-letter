@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\LetterPermissions;
 use App\Support\SystemMaintenanceMode;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class SystemMaintenanceController extends Controller
             return redirect()->route('home');
         }
 
-        if (\is_array($identity) && ($identity['user']['is_super_admin'] ?? false) === true) {
+        if (app(LetterPermissions::class)->isGlobalAdministrator($identity)) {
             return redirect()->route('home');
         }
 

@@ -3,7 +3,6 @@
 namespace App\Support;
 
 use App\Models\User;
-use Illuminate\Database\Connection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -38,92 +37,59 @@ final class LetterIdentitySession
         }
 
         $core = DB::connection('core');
-        $membershipQuery = $core->table('memberships')
+        $isInternal = $core->table('memberships')
             ->join('organizations', 'organizations.id', '=', 'memberships.organization_id')
             ->where('memberships.user_id', $user->getAuthIdentifier())
             ->where('memberships.status', 'active')
             ->where('organizations.status', 'active')
-            ->select([
-                'memberships.id as membership_id',
-                'memberships.organization_id',
-                'memberships.sub_organization_id',
-                'memberships.role',
-                'memberships.status as membership_status',
-                'organizations.name as organization_name',
-            ]);
+            ->where('organizations.is_internal', true)
+            ->exists();
+
+        if (! $isInternal) {
+            return null;
+        }
+
+        if ($organizationId === null) {
+            $organizationId = $core->table('memberships')
+                ->join('organizations', 'organizations.id', '=', 'memberships.organization_id')
+                ->where('memberships.user_id', $user->getAuthIdentifier())
+                ->where('memberships.status', 'active')
+                ->where('organizations.status', 'active')
+                ->where('organizations.is_internal', true)
+                ->orderBy('organizations.id')
+                ->value('organizations.id');
+        }
+
+        $organizationQuery = $core->table('organizations')
+            ->where('status', 'active')
+            ->orderBy('id');
 
         if (is_string($organizationId)) {
-            $membershipQuery->where('memberships.organization_id', $organizationId);
+            $organizationQuery->where('id', $organizationId);
         }
 
-        $membershipRow = $membershipQuery->orderBy('memberships.id')->first();
-
-        if ($membershipRow !== null) {
-            if ($membershipRow->sub_organization_id !== null
-                && ! $core->table('sub_organizations')
-                    ->where('id', $membershipRow->sub_organization_id)
-                    ->where('organization_id', $membershipRow->organization_id)
-                    ->where('status', 'active')
-                    ->exists()) {
-                return null;
-            }
-
-            $membership = [
-                'id' => $membershipRow->membership_id,
-                'organization_id' => $membershipRow->organization_id,
-                'sub_organization_id' => $membershipRow->sub_organization_id,
-                'role' => $membershipRow->role,
-                'status' => $membershipRow->membership_status,
-            ];
-            $resolvedOrganizationId = $membershipRow->organization_id;
-            $organizationName = $membershipRow->organization_name;
-        } else {
-            if (! $user->is_super_admin) {
-                return null;
-            }
-
-            $organizationQuery = $core->table('organizations')
-                ->where('status', 'active')
-                ->orderBy('id');
-
-            if (is_string($organizationId)) {
-                $organizationQuery->where('id', $organizationId);
-            }
-
-            $organizationRow = $organizationQuery->first();
-            if ($organizationRow === null) {
-                return null;
-            }
-
-            $membership = null;
-            $resolvedOrganizationId = $organizationRow->id;
-            $organizationName = $organizationRow->name;
+        $organizationRow = $organizationQuery->first();
+        if ($organizationRow === null) {
+            return null;
         }
 
+        $membership = null;
+        $resolvedOrganizationId = $organizationRow->id;
+        $organizationName = $organizationRow->name;
         $request->session()->put('letter.organization_id', $resolvedOrganizationId);
         $request->session()->forget('letter.requested_organization_id');
-        $organizations = $this->availableOrganizations($core, $user, (bool) $user->is_super_admin);
+        $organizations = $core->table('organizations')
+            ->where('organizations.status', 'active')
+            ->select(['organizations.id', 'organizations.name'])
+            ->orderBy('organizations.name')
+            ->get()
+            ->map(fn (object $organization): array => [
+                'id' => (string) $organization->id,
+                'name' => (string) $organization->name,
+            ])
+            ->all();
         $permissionMap = app(LetterPermissions::class);
-        $permissions = $permissionMap->forMembership(
-            $membership['role'] ?? null,
-            (bool) $user->is_super_admin,
-        );
-
-        if ($membership !== null && ! $user->is_super_admin) {
-            $overrides = DB::connection('letter')->table('letter_member_permission_overrides')
-                ->where('organization_id', $resolvedOrganizationId)
-                ->where('membership_id', $membership['id'])
-                ->whereIn('permission', array_keys($permissionMap->overridablePermissions()))
-                ->get(['permission', 'allowed']);
-
-            foreach ($overrides as $override) {
-                if ((bool) $override->allowed) {
-                    $permissions[] = $override->permission;
-                } else {
-                    $permissions = array_diff($permissions, [$override->permission]);
-                }
-            }
-        }
+        $permissions = $permissionMap->forMembership(null, true);
 
         return $this->normalize([
             'user' => [
@@ -131,6 +97,7 @@ final class LetterIdentitySession
                 'name' => $user->name,
                 'status' => 'active',
                 'is_super_admin' => (bool) $user->is_super_admin,
+                'is_internal' => $isInternal,
             ],
             'membership' => $membership,
             'organization' => [
@@ -166,7 +133,8 @@ final class LetterIdentitySession
         $organization = $payload['organization'];
         $permissions = $payload['permissions'];
         $isSuperAdmin = $user['is_super_admin'] ?? false;
-        if (! is_bool($isSuperAdmin)) {
+        $isInternal = $user['is_internal'] ?? false;
+        if (! is_bool($isSuperAdmin) || ! is_bool($isInternal) || ! $isInternal) {
             return null;
         }
 
@@ -183,7 +151,7 @@ final class LetterIdentitySession
         }
 
         if ($membership === null) {
-            if (! $isSuperAdmin) {
+            if (! $isSuperAdmin && ! $isInternal) {
                 return null;
             }
 
@@ -241,6 +209,7 @@ final class LetterIdentitySession
                 'name' => $user['name'],
                 'status' => 'active',
                 'is_super_admin' => $isSuperAdmin,
+                'is_internal' => $isInternal,
             ],
             'membership' => $normalizedMembership,
             'organization' => [
@@ -251,30 +220,6 @@ final class LetterIdentitySession
             'organizations' => array_values($normalizedOrganizations),
             'permissions' => array_values(array_unique($permissions)),
         ];
-    }
-
-    /**
-     * @return list<array{id: string, name: string}>
-     */
-    private function availableOrganizations(Connection $core, User $user, bool $isSuperAdmin): array
-    {
-        $query = $core->table('organizations')
-            ->where('organizations.status', 'active')
-            ->select(['organizations.id', 'organizations.name'])
-            ->orderBy('organizations.name');
-
-        if (! $isSuperAdmin) {
-            $query->join('memberships', 'memberships.organization_id', '=', 'organizations.id')
-                ->where('memberships.user_id', $user->getAuthIdentifier())
-                ->where('memberships.status', 'active');
-        }
-
-        return $query->distinct()->get()
-            ->map(fn (object $organization): array => [
-                'id' => (string) $organization->id,
-                'name' => (string) $organization->name,
-            ])
-            ->all();
     }
 
     private function isUlid(mixed $value): bool

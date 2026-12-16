@@ -214,7 +214,10 @@ final class LetterTemplateContent
                 ]);
             }
 
+            $this->normalizeListNesting($container);
             $this->sanitizeChildren($container, $attribute);
+            $this->normalizeListNesting($container);
+            $this->syncListMarkers($container);
             if ($container->getElementsByTagName('img')->length > self::MAX_IMAGES_PER_SECTION) {
                 throw ValidationException::withMessages([
                     $attribute => __('Each template section can contain up to two images.'),
@@ -359,6 +362,113 @@ final class LetterTemplateContent
         ) ?? $html;
     }
 
+    private function normalizeListNesting(DOMNode $parent): void
+    {
+        foreach (iterator_to_array($parent->childNodes) as $child) {
+            if ($child instanceof DOMElement) {
+                $this->normalizeListNesting($child);
+            }
+        }
+
+        if (! $parent instanceof DOMElement || ! \in_array(strtolower($parent->tagName), ['ol', 'ul'], true)) {
+            return;
+        }
+
+        $previousListItem = null;
+        foreach (iterator_to_array($parent->childNodes) as $child) {
+            if ($child instanceof DOMElement && strtolower($child->tagName) === 'li') {
+                $previousListItem = $child;
+            } elseif ($previousListItem instanceof DOMElement
+                && $child instanceof DOMElement
+                && \in_array(strtolower($child->tagName), ['ol', 'ul'], true)) {
+                $previousListItem->appendChild($child);
+            }
+        }
+    }
+
+    /**
+     * @param  list<int>  $parentNumbers
+     */
+    private function syncListMarkers(DOMNode $parent, array $parentNumbers = []): void
+    {
+        if ($parent instanceof DOMElement
+            && \in_array(strtolower($parent->tagName), ['ol', 'ul'], true)) {
+            $isOrdered = strtolower($parent->tagName) === 'ol';
+            $nextNumber = $this->safeListNumber($parent->getAttribute('start')) ?? 1;
+
+            foreach (iterator_to_array($parent->childNodes) as $child) {
+                if (! $child instanceof DOMElement) {
+                    continue;
+                }
+
+                if (strtolower($child->tagName) !== 'li') {
+                    $this->syncListMarkers($child, $parentNumbers);
+
+                    continue;
+                }
+
+                $childNumbers = $parentNumbers;
+                if ($isOrdered) {
+                    $childNumbers[] = $nextNumber;
+                    $child->setAttribute('data-letter-list-number', implode('.', $childNumbers));
+                    $nextNumber++;
+                } else {
+                    $child->removeAttribute('data-letter-list-number');
+                }
+
+                $hasNestedList = $child->getElementsByTagName('ol')->length > 0
+                    || $child->getElementsByTagName('ul')->length > 0;
+                if ($isOrdered && $hasNestedList && ! $this->hasMeaningfulListItemContent($child)) {
+                    $child->setAttribute('data-letter-list-container', 'true');
+                } else {
+                    $child->removeAttribute('data-letter-list-container');
+                }
+
+                $this->syncListMarkers($child, $childNumbers);
+            }
+
+            return;
+        }
+
+        foreach (iterator_to_array($parent->childNodes) as $child) {
+            if ($child instanceof DOMElement) {
+                $this->syncListMarkers($child, $parentNumbers);
+            }
+        }
+    }
+
+    private function hasMeaningfulListItemContent(DOMNode $node): bool
+    {
+        if ($node->nodeType === XML_TEXT_NODE) {
+            return preg_match('/\S/u', $node->textContent ?? '') === 1;
+        }
+
+        if (! $node instanceof DOMElement) {
+            return false;
+        }
+
+        $tag = strtolower($node->tagName);
+        if (\in_array($tag, ['ol', 'ul', 'br'], true)) {
+            return false;
+        }
+        if (\in_array($tag, ['img', 'hr', 'table'], true)) {
+            return true;
+        }
+
+        foreach (iterator_to_array($node->childNodes) as $child) {
+            if ($this->hasMeaningfulListItemContent($child)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function safeListNumber(string $value): ?int
+    {
+        return preg_match('/^[1-9]\d{0,5}$/D', $value) === 1 ? (int) $value : null;
+    }
+
     private function sanitizeChildren(DOMNode $parent, string $sectionAttribute): void
     {
         foreach (iterator_to_array($parent->childNodes) as $child) {
@@ -391,6 +501,9 @@ final class LetterTemplateContent
 
                             continue;
                         }
+                    } elseif ($tag === 'ol' && $name === 'start'
+                        && $this->safeListNumber($value) !== null) {
+                        continue;
                     } elseif ($tag === 'li'
                         && \in_array($name, [
                             'data-letter-marker-bold',

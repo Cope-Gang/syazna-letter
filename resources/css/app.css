@@ -1949,7 +1949,8 @@ a.metric-card:hover {
 
 .data-card,
 .form-card,
-.help-card {
+.help-card,
+.help-quick-links {
     overflow: hidden;
     border: 1px solid #e6eaf1;
     border-radius: 0.85rem;
@@ -2321,6 +2322,11 @@ a.metric-card:hover {
     gap: 0.85rem;
 }
 
+.letter-request-preview-stage {
+    position: relative;
+    min-height: min(65vh, 52rem);
+}
+
 .letter-request-preview-paper {
     border: 0;
 }
@@ -2516,8 +2522,18 @@ a.metric-card:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .app-toast {
+    .app-toast,
+    .organization-management-subsidiaries::details-content,
+    .organization-management-subsidiary-heading,
+    .organization-management-subsidiary-toggle svg,
+    .template-editor-skeleton-tabs i,
+    .template-editor-skeleton-controls i,
+    .template-editor-skeleton-line,
+    .template-editor-skeleton-workspace,
+    .preview-skeleton-sheet i,
+    .preview-skeleton-sheet > div {
         transition: none;
+        animation: none;
     }
 }
 
@@ -2944,9 +2960,7 @@ a.metric-card:hover {
 }
 
 .organization-management-subsidiaries {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-    gap: 0.45rem 0.75rem;
+    display: block;
     min-width: 0;
     padding-top: 0.75rem;
     border-top: 1px solid #edf0f5;
@@ -2956,25 +2970,89 @@ a.metric-card:hover {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    grid-column: 1 / -1;
+    gap: 0.75rem;
+    min-height: 2.5rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid #e6eaf1;
+    border-radius: 0.55rem;
+    background: #f8f9fc;
+    color: #53617a;
+    cursor: pointer;
+    list-style: none;
+    text-align: left;
+    transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-.organization-management-subsidiary-heading > div {
+.organization-management-subsidiary-heading::-webkit-details-marker {
+    display: none;
+}
+
+.organization-management-subsidiary-heading:hover {
+    border-color: #cbd4e2;
+    background: #f1f4f9;
+}
+
+.organization-management-subsidiary-heading:focus-visible {
+    outline: 2px solid #637fe1;
+    outline-offset: 2px;
+}
+
+.organization-management-subsidiary-heading-copy {
     display: flex;
     align-items: baseline;
     gap: 0.5rem;
+    min-width: 0;
 }
 
-.organization-management-subsidiary-heading h3 {
-    margin: 0;
+.organization-management-subsidiary-heading-title {
     color: #53617a;
     font-size: 0.75rem;
     font-weight: 700;
 }
 
-.organization-management-subsidiary-heading span {
+.organization-management-subsidiary-count {
     color: #8994a6;
     font-size: 0.64rem;
+}
+
+.organization-management-subsidiary-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: #65728a;
+    font-size: 0.64rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.organization-management-subsidiary-toggle-open {
+    display: none;
+}
+
+.organization-management-subsidiaries[open] .organization-management-subsidiary-toggle-closed {
+    display: none;
+}
+
+.organization-management-subsidiaries[open] .organization-management-subsidiary-toggle-open {
+    display: inline;
+}
+
+.organization-management-subsidiary-toggle svg {
+    width: 0.9rem;
+    height: 0.9rem;
+    transition: transform 180ms ease;
+}
+
+.organization-management-subsidiaries[open] .organization-management-subsidiary-toggle svg {
+    transform: rotate(180deg);
+}
+
+.organization-management-subsidiary-content {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 0.45rem 0.75rem;
+    min-width: 0;
+    padding-top: 0.45rem;
 }
 
 .subsidiary-management-row {
@@ -3224,6 +3302,23 @@ a.metric-card:hover {
     padding: clamp(1.25rem, 3vw, 2rem);
 }
 
+.help-page-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 1fr);
+    align-items: start;
+    gap: 1.25rem;
+}
+
+.help-page-grid .help-card {
+    max-width: none;
+}
+
+@media (max-width: 760px) {
+    .help-page-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 .help-card .help-icon {
     margin-bottom: 0.85rem;
     font-size: 0.95rem;
@@ -3243,6 +3338,94 @@ a.metric-card:hover {
     color: #78859b;
     font-size: 0.79rem;
     line-height: 1.7;
+}
+
+.help-card h3 {
+    margin: 1.5rem 0 0.8rem;
+    color: #33415c;
+    font-size: 0.83rem;
+    font-weight: 650;
+}
+
+.help-steps {
+    display: grid;
+    gap: 0.9rem;
+    margin: 0 0 1.35rem;
+    padding-left: 1.2rem;
+    color: #4768a6;
+}
+
+.help-steps li {
+    padding-left: 0.25rem;
+}
+
+.help-steps strong,
+.help-steps span {
+    display: block;
+}
+
+.help-steps strong {
+    color: #33415c;
+    font-size: 0.77rem;
+    font-weight: 650;
+}
+
+.help-steps span {
+    margin-top: 0.15rem;
+    color: #78859b;
+    font-size: 0.74rem;
+    line-height: 1.6;
+}
+
+.help-quick-links {
+    padding: 1.4rem;
+}
+
+.help-quick-links h2 {
+    color: #33415c;
+    font-size: 0.92rem;
+    font-weight: 650;
+}
+
+.help-quick-links > p {
+    margin: 0.35rem 0 0.9rem;
+    color: #78859b;
+    font-size: 0.74rem;
+}
+
+.help-quick-links nav {
+    display: grid;
+}
+
+.help-quick-links nav a {
+    display: grid;
+    gap: 0.15rem;
+    padding: 0.75rem 0;
+    border-top: 1px solid #e9edf4;
+    text-decoration: none;
+}
+
+.help-quick-links nav a strong {
+    color: #4768a6;
+    font-size: 0.77rem;
+    font-weight: 650;
+}
+
+.help-quick-links nav a span {
+    color: #78859b;
+    font-size: 0.72rem;
+    line-height: 1.5;
+}
+
+.help-quick-links nav a:hover strong {
+    color: #2f4f88;
+    text-decoration: underline;
+}
+
+.help-quick-links nav a:focus-visible {
+    border-radius: 0.3rem;
+    outline: 2px solid #5578bb;
+    outline-offset: 3px;
 }
 
 .permission-table td:not(:first-child) {
@@ -3272,6 +3455,7 @@ a.metric-card:hover {
 
 .member-permission-item::details-content,
 .activity-details::details-content,
+.organization-management-subsidiaries::details-content,
 .template-download-menu::details-content {
     block-size: 0;
     overflow: clip;
@@ -3285,6 +3469,7 @@ a.metric-card:hover {
 
 .member-permission-item[open]::details-content,
 .activity-details[open]::details-content,
+.organization-management-subsidiaries[open]::details-content,
 .template-download-menu[open]::details-content {
     block-size: auto;
     opacity: 1;
@@ -4204,6 +4389,79 @@ a.metric-card:hover {
     box-shadow: 0 0.45rem 1.4rem rgb(28 45 76 / 3%);
 }
 
+.template-editor-card {
+    position: relative;
+}
+
+.template-editor-skeleton {
+    position: absolute;
+    z-index: 4;
+    inset: 0;
+    display: grid;
+    align-content: start;
+    gap: 0.9rem;
+    padding: 1.2rem;
+    border-radius: inherit;
+    background: #fff;
+}
+
+.template-editor-skeleton-tabs,
+.template-editor-skeleton-controls {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.template-editor-skeleton-tabs {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.template-editor-skeleton-controls {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0.9rem 0;
+}
+
+.template-editor-skeleton-tabs i,
+.template-editor-skeleton-controls i,
+.template-editor-skeleton-line,
+.template-editor-skeleton-workspace,
+.preview-skeleton-sheet i,
+.preview-skeleton-sheet > div {
+    display: block;
+    border-radius: 0.35rem;
+    background: linear-gradient(100deg, #e8edf4 25%, #f5f7fa 45%, #e8edf4 65%);
+    background-size: 250% 100%;
+    animation: loading-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.template-editor-skeleton-tabs i {
+    height: 2.2rem;
+}
+
+.template-editor-skeleton-panel {
+    padding: 1rem;
+    border: 1px solid #e8edf4;
+    border-radius: 0.65rem;
+}
+
+.template-editor-skeleton-line {
+    width: 72%;
+    height: 0.7rem;
+}
+
+.template-editor-skeleton-line-short {
+    width: 42%;
+}
+
+.template-editor-skeleton-controls i {
+    height: 2.5rem;
+}
+
+.template-editor-skeleton-workspace {
+    height: min(42vh, 24rem);
+    margin-top: 0.8rem;
+    border-radius: 0.55rem;
+}
+
 .template-details-card {
     display: grid;
     gap: 1rem;
@@ -4548,7 +4806,6 @@ a.metric-card:hover {
 
 .template-rich-editor ol {
     list-style: none;
-    counter-reset: letter-template-list;
 }
 
 .template-rich-editor blockquote {
@@ -5044,12 +5301,61 @@ a.metric-card:hover {
 }
 
 .template-paper-wrap {
+    position: relative;
     min-height: 0;
     overflow: auto;
     padding: 0.7rem;
     border-radius: 0.65rem;
     background: #f0f2f7;
     overscroll-behavior: contain;
+}
+
+.preview-loading-skeleton {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    display: flex;
+    justify-content: center;
+    padding: 0.7rem;
+    border-radius: 0.65rem;
+    background: #f0f2f7;
+    pointer-events: none;
+}
+
+.preview-loading-skeleton[hidden] {
+    display: none;
+}
+
+.preview-skeleton-sheet {
+    display: grid;
+    width: min(100%, 210mm);
+    aspect-ratio: 210 / 297;
+    align-content: start;
+    gap: 0.7rem;
+    padding: 12% 10%;
+    background: #fff;
+    box-shadow: 0 0.3rem 1rem rgb(28 45 76 / 9%);
+}
+
+.preview-skeleton-sheet i {
+    width: 76%;
+    height: 0.6rem;
+}
+
+.preview-skeleton-sheet i:nth-child(2n) {
+    width: 58%;
+}
+
+.preview-skeleton-sheet > div {
+    height: 24%;
+    margin-top: 0.8rem;
+    opacity: 0.55;
+}
+
+@keyframes loading-skeleton-shimmer {
+    to {
+        background-position: -250% 0;
+    }
 }
 
 .template-paper-pages {
@@ -5156,7 +5462,6 @@ a.metric-card:hover {
 
 .template-paper-body ol {
     list-style: none;
-    counter-reset: letter-template-list;
 }
 
 .template-paper-body blockquote {
@@ -5277,14 +5582,12 @@ a.metric-card:hover {
 
 .letter-request-preview-paper .letter-request-preview-body ol {
     list-style: none;
-    counter-reset: letter-template-list;
 }
 
 .template-rich-editor ol li,
 .template-paper-body ol li,
 .letter-request-preview-paper .letter-request-preview-body ol li {
     position: relative;
-    counter-increment: letter-template-list;
 }
 
 .template-rich-editor ol li::before,
@@ -5293,7 +5596,7 @@ a.metric-card:hover {
     position: absolute;
     left: -1.75em;
     width: 1.5em;
-    content: counter(letter-template-list) ".";
+    content: attr(data-letter-list-number) ".\00a0\00a0";
     text-align: right;
     white-space: nowrap;
 }
@@ -5304,7 +5607,13 @@ a.metric-card:hover {
     left: auto;
     right: calc(100% + 0.25em);
     width: auto;
-    content: counters(letter-template-list, ".");
+    content: attr(data-letter-list-number) ".\00a0\00a0";
+}
+
+.template-rich-editor ol li[data-letter-list-container="true"]::before,
+.template-paper-body ol li[data-letter-list-container="true"]::before,
+.letter-request-preview-paper .letter-request-preview-body ol li[data-letter-list-container="true"]::before {
+    content: none;
 }
 
 .template-rich-editor ol li[data-letter-marker-bold="true"]::before,
@@ -5424,6 +5733,21 @@ a.metric-card:hover {
     display: none;
 }
 
+.file-operation-overlay {
+    position: fixed;
+    z-index: 10001;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    background: rgb(15 23 42 / 62%);
+    backdrop-filter: blur(3px);
+}
+
+.file-operation-overlay[hidden] {
+    display: none;
+}
+
 .template-save-dialog {
     width: min(100%, 28rem);
     padding: 1.5rem;
@@ -5432,6 +5756,92 @@ a.metric-card:hover {
     background: #fff;
     color: #182538;
     box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 24%);
+}
+
+.file-operation-dialog {
+    width: min(100%, 28rem);
+    padding: 1.5rem;
+    border: 1px solid #dce3ed;
+    border-radius: 0.9rem;
+    background: #fff;
+    color: #182538;
+    box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 24%);
+}
+
+.file-operation-dialog h2 {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.file-operation-status {
+    margin: 0.5rem 0 1.25rem;
+    color: #5d6b7e;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.file-operation-progress-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.file-operation-progress {
+    display: block;
+    width: 100%;
+    height: 0.8rem;
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    background: #e8edf4;
+    color: #4368b0;
+    accent-color: #4368b0;
+}
+
+.file-operation-progress::-webkit-progress-bar {
+    border-radius: 999px;
+    background: #e8edf4;
+}
+
+.file-operation-progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: #4368b0;
+    transition: width 160ms ease;
+}
+
+.file-operation-progress::-moz-progress-bar {
+    border-radius: 999px;
+    background: #4368b0;
+}
+
+.file-operation-progress-row > span {
+    min-width: 2.8rem;
+    color: #5d6b7e;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.file-operation-error {
+    margin-top: 1rem;
+}
+
+.file-operation-error p {
+    margin: 0 0 0.5rem;
+    color: #a73543;
+}
+
+.file-operation-error ul {
+    display: grid;
+    gap: 0.3rem;
+    margin: 0 0 1rem;
+    padding-left: 1.2rem;
+    color: #7d3540;
+    font-size: 0.8rem;
+}
+
+.file-operation-error[hidden] {
+    display: none;
 }
 
 .template-save-dialog h2 {
@@ -5497,6 +5907,44 @@ html[data-theme="dark"] .template-save-dialog {
     border-color: #34435a;
     background: #1d2a3d;
     color: #e1e9f5;
+}
+
+html[data-theme="dark"] .template-editor-skeleton {
+    background: #172131;
+}
+
+html[data-theme="dark"] .template-editor-skeleton-panel {
+    border-color: #34435a;
+}
+
+html[data-theme="dark"] .template-editor-skeleton-tabs i,
+html[data-theme="dark"] .template-editor-skeleton-controls i,
+html[data-theme="dark"] .template-editor-skeleton-line,
+html[data-theme="dark"] .template-editor-skeleton-workspace,
+html[data-theme="dark"] .preview-skeleton-sheet i,
+html[data-theme="dark"] .preview-skeleton-sheet > div {
+    background: linear-gradient(100deg, #2a374b 25%, #35445c 45%, #2a374b 65%);
+    background-size: 250% 100%;
+}
+
+html[data-theme="dark"] .preview-loading-skeleton {
+    background: #101927;
+}
+
+html[data-theme="dark"] .file-operation-dialog {
+    border-color: #34435a;
+    background: #1d2a3d;
+    color: #e1e9f5;
+}
+
+html[data-theme="dark"] .file-operation-status,
+html[data-theme="dark"] .file-operation-progress-row > span {
+    color: #bdc9db;
+}
+
+html[data-theme="dark"] .file-operation-progress,
+html[data-theme="dark"] .file-operation-progress::-webkit-progress-bar {
+    background: #34435a;
 }
 
 html[data-theme="dark"] .template-save-dialog > p,
@@ -5989,6 +6437,7 @@ html[data-theme="dark"] .filter-panel,
 html[data-theme="dark"] .maintenance-notice,
 html[data-theme="dark"] .form-card,
 html[data-theme="dark"] .help-card,
+html[data-theme="dark"] .help-quick-links,
 html[data-theme="dark"] .letter-request-form-column,
 html[data-theme="dark"] .letter-request-preview-card,
 html[data-theme="dark"] .template-details-card,
@@ -6432,8 +6881,27 @@ html[data-theme="dark"] .workspace-icon {
 html[data-theme="dark"] .sidebar-help strong,
 html[data-theme="dark"] .activity-preview strong,
 html[data-theme="dark"] .empty-state h3,
-html[data-theme="dark"] .page-empty-state h2 {
+html[data-theme="dark"] .page-empty-state h2,
+html[data-theme="dark"] .help-card h2,
+html[data-theme="dark"] .help-card h3,
+html[data-theme="dark"] .help-steps strong,
+html[data-theme="dark"] .help-quick-links h2 {
     color: #e7edf7;
+}
+
+html[data-theme="dark"] .help-card p,
+html[data-theme="dark"] .help-steps span,
+html[data-theme="dark"] .help-quick-links > p,
+html[data-theme="dark"] .help-quick-links nav a span {
+    color: #aab7ca;
+}
+
+html[data-theme="dark"] .help-quick-links nav a {
+    border-color: #2a374b;
+}
+
+html[data-theme="dark"] .help-quick-links nav a strong {
+    color: #b7caff;
 }
 
 html[data-theme="dark"] .help-icon,
@@ -6522,8 +6990,19 @@ html[data-theme="dark"] .form-note strong,
 html[data-theme="dark"] .member-form-section legend,
 html[data-theme="dark"] .setup-wizard-intro h3,
 html[data-theme="dark"] .state-selection legend,
-html[data-theme="dark"] .organization-management-subsidiary-heading h3 {
+html[data-theme="dark"] .organization-management-subsidiary-heading-title {
     color: #e7edf7;
+}
+
+html[data-theme="dark"] .organization-management-subsidiary-heading {
+    border-color: #34435a;
+    background: #172131;
+    color: #bdc9db;
+}
+
+html[data-theme="dark"] .organization-management-subsidiary-heading:hover {
+    border-color: #46516a;
+    background: #223149;
 }
 
 html[data-theme="dark"] .member-form-section,
@@ -6590,7 +7069,8 @@ html[data-theme="dark"] .state-selection-option:has(input:checked) {
 }
 
 html[data-theme="dark"] .state-selection-option small,
-html[data-theme="dark"] .organization-management-subsidiary-heading span {
+html[data-theme="dark"] .organization-management-subsidiary-count,
+html[data-theme="dark"] .organization-management-subsidiary-toggle {
     color: #aab7ca;
 }
 

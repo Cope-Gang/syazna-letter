@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Support\LetterEntityCodeResolver;
+use App\Support\LetterPermissions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -17,7 +19,13 @@ class OrganizationsController extends Controller
 {
     public function index(Request $request): View
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:active,inactive'],
+            'industry' => ['nullable', 'string', 'max:100'],
+            'plan' => ['nullable', 'in:outsourcing,standalone'],
+        ]);
         $core = DB::connection('core');
         $states = $core->table('states')
             ->where('country_code', 'MY')
@@ -96,16 +104,26 @@ class OrganizationsController extends Controller
                 });
         }
 
+        $industries = $organizations->pluck('industry')
+            ->filter(static fn ($industry): bool => \is_string($industry) && trim($industry) !== '')
+            ->unique(static fn ($industry): string => Str::lower(trim($industry)))
+            ->sortBy(static fn ($industry): string => Str::lower(trim($industry)))
+            ->values();
         $organizationId = $request->query('organization_id');
         $editingOrganization = $organizations->firstWhere('id', $organizationId);
         $editingSubsidiary = $editingOrganization?->subsidiaries
             ->firstWhere('id', $request->query('sub_organization_id'));
         $drawer = $request->query('drawer');
         $errors = $request->session()->get('errors');
+        $organizations = $this->filterOrganizations($organizations, $filters);
+        $hasFilters = collect($filters)->contains(static fn ($value): bool => $value !== null && $value !== '');
 
         return view('letter.syazna.organizations.index', [
             'identity' => $identity,
             'organizations' => $organizations,
+            'industries' => $industries,
+            'filters' => $filters,
+            'hasFilters' => $hasFilters,
             'states' => $states,
             'editingOrganization' => $editingOrganization,
             'editingSubsidiary' => $editingSubsidiary,
@@ -124,9 +142,54 @@ class OrganizationsController extends Controller
         ]);
     }
 
+    /**
+     * @param  Collection<int, \stdClass>  $organizations
+     * @param  array{search?: string|null, status?: string|null, industry?: string|null, plan?: string|null}  $filters
+     * @return Collection<int, \stdClass>
+     */
+    private function filterOrganizations(Collection $organizations, array $filters): Collection
+    {
+        $search = trim($filters['search'] ?? '');
+
+        return $organizations->filter(function (object $organization) use ($filters, $search): bool {
+            if (! empty($filters['status']) && $organization->status !== $filters['status']) {
+                return false;
+            }
+            if (! empty($filters['industry'])
+                && Str::lower((string) $organization->industry) !== Str::lower($filters['industry'])) {
+                return false;
+            }
+            if (! empty($filters['plan']) && $organization->plan !== $filters['plan']) {
+                return false;
+            }
+
+            $organization->visible_subsidiaries = $organization->subsidiaries;
+            if ($search === '' || $this->matchesOrganizationSearch($organization, $search)) {
+                return true;
+            }
+
+            $organization->visible_subsidiaries = $organization->subsidiaries
+                ->filter(fn (object $subsidiary): bool => $this->matchesOrganizationSearch($subsidiary, $search))
+                ->values();
+
+            return $organization->visible_subsidiaries->isNotEmpty();
+        })->values();
+    }
+
+    private function matchesOrganizationSearch(object $entity, string $search): bool
+    {
+        foreach (['name', 'slug', 'industry', 'letter_entity_code'] as $field) {
+            if (Str::contains((string) ($entity->{$field} ?? ''), $search, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function store(Request $request): RedirectResponse
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
         $validated = $request->validate($this->organizationRules());
         $name = trim($validated['name']);
         $slug = filled($validated['slug'] ?? null)
@@ -161,6 +224,7 @@ class OrganizationsController extends Controller
         ];
 
         $core->transaction(function () use ($core, $organization, $organizationId, $validated): void {
+            app(LetterEntityCodeResolver::class)->allocateForOrganization($organizationId, $organization['slug']);
             $core->table('organizations')->insert($organization);
             $this->syncStateCodes($core, 'organization_states', 'organization_id', $organizationId, $validated['state_codes']);
         });
@@ -175,7 +239,7 @@ class OrganizationsController extends Controller
 
     public function update(Request $request, string $organizationId): RedirectResponse
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
         $core = DB::connection('core');
         $organization = $core->table('organizations')->where('id', $organizationId)->firstOrFail();
         $validated = $request->validate($this->organizationRules($organizationId));
@@ -210,6 +274,7 @@ class OrganizationsController extends Controller
         ];
 
         $core->transaction(function () use ($core, $organizationId, $after, $validated): void {
+            app(LetterEntityCodeResolver::class)->allocateForOrganization($organizationId, $after['slug']);
             $core->table('organizations')->where('id', $organizationId)->update($after);
             $this->syncStateCodes($core, 'organization_states', 'organization_id', $organizationId, $validated['state_codes']);
         });
@@ -236,7 +301,7 @@ class OrganizationsController extends Controller
 
     public function toggleStatus(Request $request, string $organizationId): RedirectResponse
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
         $core = DB::connection('core');
         $organization = $core->table('organizations')->where('id', $organizationId)->firstOrFail();
         $status = $organization->status === 'active' ? 'inactive' : 'active';
@@ -259,7 +324,7 @@ class OrganizationsController extends Controller
 
     public function storeSubsidiary(Request $request, string $organizationId): RedirectResponse
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
         $core = DB::connection('core');
         $organization = $core->table('organizations')->where('id', $organizationId)->firstOrFail();
         $validated = $request->validate($this->subsidiaryRules($organizationId));
@@ -293,6 +358,7 @@ class OrganizationsController extends Controller
         $stateCodes = $validated['sub_state_codes'] ?? [];
 
         $core->transaction(function () use ($core, $subsidiary, $subOrganizationId, $stateCodes): void {
+            app(LetterEntityCodeResolver::class)->allocateForSubOrganization($subOrganizationId, $subsidiary['slug']);
             $core->table('sub_organizations')->insert($subsidiary);
             $this->syncStateCodes($core, 'sub_organization_states', 'sub_organization_id', $subOrganizationId, $stateCodes);
         });
@@ -307,7 +373,7 @@ class OrganizationsController extends Controller
 
     public function updateSubsidiary(Request $request, string $organizationId, string $subsidiaryId): RedirectResponse
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
         $core = DB::connection('core');
         $organization = $core->table('organizations')->where('id', $organizationId)->firstOrFail();
         $subsidiary = $core->table('sub_organizations')
@@ -351,6 +417,7 @@ class OrganizationsController extends Controller
         ];
 
         $core->transaction(function () use ($core, $subsidiaryId, $after, $stateCodes): void {
+            app(LetterEntityCodeResolver::class)->allocateForSubOrganization($subsidiaryId, $after['slug']);
             $core->table('sub_organizations')->where('id', $subsidiaryId)->update($after);
             $this->syncStateCodes($core, 'sub_organization_states', 'sub_organization_id', $subsidiaryId, $stateCodes);
         });
@@ -367,7 +434,7 @@ class OrganizationsController extends Controller
 
     public function toggleSubsidiaryStatus(Request $request, string $organizationId, string $subsidiaryId): RedirectResponse
     {
-        $identity = $this->superAdminIdentity($request);
+        $identity = $this->globalAdministratorIdentity($request);
         $core = DB::connection('core');
         $subsidiary = $core->table('sub_organizations')
             ->where('organization_id', $organizationId)
@@ -448,10 +515,10 @@ class OrganizationsController extends Controller
         ));
     }
 
-    private function superAdminIdentity(Request $request): array
+    private function globalAdministratorIdentity(Request $request): array
     {
         $identity = $request->attributes->get('letter.identity');
-        abort_unless(! empty($identity['user']['is_super_admin']), 403);
+        abort_unless(app(LetterPermissions::class)->isGlobalAdministrator($identity), 403);
 
         return $identity;
     }

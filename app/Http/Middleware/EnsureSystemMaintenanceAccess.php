@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\LetterPermissions;
 use App\Support\SystemMaintenanceMode;
 use Closure;
 use Illuminate\Http\Request;
@@ -24,7 +25,7 @@ class EnsureSystemMaintenanceAccess
             return $next($request);
         }
 
-        if (\is_array($identity) && ($identity['user']['is_super_admin'] ?? false) === true) {
+        if (app(LetterPermissions::class)->isGlobalAdministrator($identity)) {
             return $next($request);
         }
 

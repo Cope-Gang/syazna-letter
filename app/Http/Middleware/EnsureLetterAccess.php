@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Support\LetterIdentitySession;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 class EnsureLetterAccess
@@ -25,8 +26,12 @@ class EnsureLetterAccess
         $identitySession = app(LetterIdentitySession::class);
         $identity = $identitySession->current($request);
 
-        if ($identity === null) {
-            abort(403, 'Your account does not have an active organization membership for Syazna Letter.');
+        if ($identity === null || ($identity['user']['is_internal'] ?? false) !== true) {
+            Auth::guard()->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('access.denied');
         }
 
         $request->attributes->set('letter.identity', $identity);

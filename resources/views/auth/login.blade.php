@@ -23,7 +23,7 @@
             <div class="auth-story-copy">
                 <span class="eyebrow eyebrow-light">{{ __('YOUR SHARED LETTER WORKSPACE') }}</span>
                 <h1>{{ __('Make every letter feel considered.') }}</h1>
-                <p>{{ __('Sign in with your Syazna account and access the letter tools assigned to your organization role.') }}</p>
+                <p>{{ __('Sign in with your Syazna account to access the internal Letter workspace.') }}</p>
             </div>
 
             <div class="letter-preview" aria-hidden="true">
@@ -65,7 +65,7 @@
                 <div class="auth-heading">
                     <span class="eyebrow">{{ __('WELCOME BACK') }}</span>
                     <h2 id="login-title">{{ __('Sign in to your account') }}</h2>
-                    <p>{{ __('Sign in with your Syazna email and password to access Letter.') }}</p>
+                    <p>{{ __('Sign in with your Syazna email and password to access the internal Letter service.') }}</p>
                 </div>
 
                 @if (session('error'))

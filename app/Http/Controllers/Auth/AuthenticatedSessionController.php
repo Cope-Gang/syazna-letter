@@ -20,7 +20,7 @@ class AuthenticatedSessionController extends Controller
         }
 
         if ($request->user() !== null) {
-            abort(403, __('Your account does not have access to Syazna Letter.'));
+            return redirect()->route('access.denied');
         }
 
         $organizationId = $request->query('organization_id');
@@ -61,9 +61,7 @@ class AuthenticatedSessionController extends Controller
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return back()->withErrors([
-                'email' => __('Your account does not have an active organization membership for Syazna Letter.'),
-            ])->onlyInput('email');
+            return redirect()->route('access.denied');
         }
 
         $request->session()->regenerate();

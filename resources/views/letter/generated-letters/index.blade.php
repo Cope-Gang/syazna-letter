@@ -95,13 +95,10 @@
                                         <a class="text-action" href="{{ route('generated-letters.preview', $letter->id) }}" target="_blank" rel="noopener">{{ __('View') }}</a>
                                         <span aria-hidden="true"> · </span>
                                     @endif
-                                    <a class="text-action" href="{{ route('generated-letters.download', $letter->id) }}">{{ __('Download') }}</a>
-                                    @if ($letter->output_format === 'pdf')
-                                        <form method="post" action="{{ route('generated-letters.regenerate', $letter->id) }}" class="inline-action-form">
-                                            @csrf
-                                            <button class="text-action" type="submit">{{ __('Regenerate PDF') }}</button>
-                                        </form>
-                                    @endif
+                                    <a class="text-action" href="{{ route('generated-letters.download', $letter->id) }}"
+                                        data-file-operation-link
+                                        data-file-operation-title="{{ __('Downloading generated file') }}"
+                                        data-file-operation-message="{{ __('Preparing download…') }}">{{ __('Download') }}</a>
                                 @else
                                     <span>{{ __('Not stored') }}</span>
                                 @endif

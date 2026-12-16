@@ -16,6 +16,9 @@
     class="form-card workspace-form letter-request-form"
     method="post"
     action="{{ route('letter-requests.store', $letterTemplate->id) }}"
+    data-file-operation-form
+    data-file-operation-title="{{ __('Generating PDF') }}"
+    data-file-operation-message="{{ __('Generating your letter…') }}"
     data-live-letter-preview
     data-letter-preview-locale="{{ app()->getLocale() }}"
     data-reference-preview-value="{{ app()->getLocale() === 'ms' ? 'Ruj. Kami: ' : 'Our Ref.: ' }}{{ __('Assigned when generated') }}"
@@ -100,14 +103,23 @@
                 </div>
                 <span data-letter-preview-page-count>{{ __('1 A4 page') }}</span>
             </div>
-            <div class="template-paper-pages letter-request-preview-pages" data-letter-preview-pages>
-                <template data-letter-preview-page-template>
-                    <article class="template-paper letter-request-preview-paper" data-letter-preview-page aria-label="{{ __('Letter preview, page :page', ['page' => 1]) }}">
-                        <header class="template-paper-header letter-request-preview-header" data-letter-preview-section="header"></header>
-                        <main class="template-paper-body letter-request-preview-body" data-letter-preview-section="body"></main>
-                        <footer class="template-paper-footer letter-request-preview-footer" data-letter-preview-section="footer"></footer>
-                    </article>
-                </template>
+            <div class="letter-request-preview-stage" data-letter-preview-stage aria-busy="true">
+                <div class="preview-loading-skeleton" data-letter-preview-skeleton role="status">
+                    <span class="sr-only">{{ __('Preparing letter preview') }}</span>
+                    <div class="preview-skeleton-sheet" aria-hidden="true">
+                        <i></i><i></i><i></i><i></i><i></i><i></i>
+                        <div></div>
+                    </div>
+                </div>
+                <div class="template-paper-pages letter-request-preview-pages" data-letter-preview-pages>
+                    <template data-letter-preview-page-template>
+                        <article class="template-paper letter-request-preview-paper" data-letter-preview-page aria-label="{{ __('Letter preview, page :page', ['page' => 1]) }}">
+                            <header class="template-paper-header letter-request-preview-header" data-letter-preview-section="header"></header>
+                            <main class="template-paper-body letter-request-preview-body" data-letter-preview-section="body"></main>
+                            <footer class="template-paper-footer letter-request-preview-footer" data-letter-preview-section="footer"></footer>
+                        </article>
+                    </template>
+                </div>
             </div>
             <p class="letter-request-preview-note">{{ __('Preview updates as you complete the fields. Final PDF formatting may vary slightly.') }}</p>
             @foreach (['header', 'body', 'footer'] as $section)

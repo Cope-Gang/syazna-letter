@@ -35,6 +35,7 @@
     <p>{{ __('Catalog changes here affect only this organization. Existing templates and generated letters keep their current type references.') }}</p>
 </section>
 
+@can('letter.organization.maintenance.manage')
 <section class="maintenance-section" aria-labelledby="maintenance-mode-title">
     <div class="section-heading">
         <div>
@@ -61,6 +62,7 @@
         </form>
     </section>
 </section>
+@endcan
 
 <section class="maintenance-section" aria-labelledby="maintenance-categories-title">
     <div class="section-heading">

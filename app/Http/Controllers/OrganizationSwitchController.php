@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\LetterPermissions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,8 +14,12 @@ class OrganizationSwitchController extends Controller
         $validated = $request->validate([
             'organization_id' => ['required', 'string', 'regex:/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/iD'],
         ]);
-        $user = $request->user();
-        abort_unless($user->is_super_admin, 403, 'Only super administrators can change the managed organization.');
+        $identity = $request->attributes->get('letter.identity');
+        abort_unless(
+            app(LetterPermissions::class)->isGlobalAdministrator($identity),
+            403,
+            'Only internal users and super administrators can change the managed organization.',
+        );
         $core = DB::connection('core');
 
         $organizationQuery = $core->table('organizations')

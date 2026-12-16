@@ -37,6 +37,22 @@ class AppServiceProvider extends ServiceProvider
 
             return \is_array($identity)
                 && ($identity['user']['id'] ?? null) === $user->getAuthIdentifier()
+                && app(LetterPermissions::class)->isGlobalAdministrator($identity);
+        });
+
+        Gate::define('letter.organization.maintenance.manage', function (User $user): bool {
+            $identity = request()->attributes->get('letter.identity');
+
+            return \is_array($identity)
+                && ($identity['user']['id'] ?? null) === $user->getAuthIdentifier()
+                && app(LetterPermissions::class)->canManageOrganizationMaintenance($identity);
+        });
+
+        Gate::define('letter.super-admin', function (User $user): bool {
+            $identity = request()->attributes->get('letter.identity');
+
+            return \is_array($identity)
+                && ($identity['user']['id'] ?? null) === $user->getAuthIdentifier()
                 && ($identity['user']['is_super_admin'] ?? false) === true;
         });
     }

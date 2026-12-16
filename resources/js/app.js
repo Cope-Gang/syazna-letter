@@ -387,6 +387,8 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
             .map((template) => [template.dataset.letterPreviewSource, template]),
     );
     const previewPages = form.querySelector('[data-letter-preview-pages]');
+    const previewStage = form.querySelector('[data-letter-preview-stage]');
+    const previewSkeleton = form.querySelector('[data-letter-preview-skeleton]');
     const pageTemplate = form.querySelector('[data-letter-preview-page-template]');
     const pageCount = form.querySelector('[data-letter-preview-page-count]');
     const fieldLabels = new Map(
@@ -424,6 +426,8 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
 
     if (sources.size !== 3
         || !(previewPages instanceof HTMLElement)
+        || !(previewStage instanceof HTMLElement)
+        || !(previewSkeleton instanceof HTMLElement)
         || !(pageTemplate instanceof HTMLTemplateElement)
         || !(pageCount instanceof HTMLElement)) {
         console.error('The letter preview is missing a template section.');
@@ -809,6 +813,8 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
 
         const pageText = letterText(pageNumber === 1 ? ':count A4 page' : ':count A4 pages');
         pageCount.textContent = pageText.replace(':count', String(pageNumber));
+        previewSkeleton.hidden = true;
+        previewStage.removeAttribute('aria-busy');
     };
 
     form.addEventListener('input', () => { void renderPreview(); });
@@ -820,9 +826,257 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
             void renderPreview();
         }
     });
-    previewResizeObserver.observe(previewPages);
-    void renderPreview();
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            void renderPreview();
+            previewResizeObserver.observe(previewPages);
+        });
+    });
 });
+
+const fileOperationOverlay = document.querySelector('[data-file-operation-overlay]');
+if (fileOperationOverlay instanceof HTMLElement) {
+    const operationHeading = fileOperationOverlay.querySelector('[data-file-operation-heading]');
+    const operationStatus = fileOperationOverlay.querySelector('[data-file-operation-status]');
+    const operationProgress = fileOperationOverlay.querySelector('[data-file-operation-progress]');
+    const operationPercent = fileOperationOverlay.querySelector('[data-file-operation-percent]');
+    const errorPanel = fileOperationOverlay.querySelector('[data-file-operation-error-panel]');
+    const errorMessage = fileOperationOverlay.querySelector('[data-file-operation-error]');
+    const errorList = fileOperationOverlay.querySelector('[data-file-operation-error-list]');
+    const closeButton = fileOperationOverlay.querySelector('[data-file-operation-close]');
+
+    if (operationHeading instanceof HTMLElement
+        && operationStatus instanceof HTMLElement
+        && operationProgress instanceof HTMLProgressElement
+        && operationPercent instanceof HTMLElement
+        && errorPanel instanceof HTMLElement
+        && errorMessage instanceof HTMLElement
+        && errorList instanceof HTMLUListElement
+        && closeButton instanceof HTMLButtonElement) {
+        let operationActive = false;
+        let previousFocus = null;
+        let inertElements = [];
+
+        const closeOperationOverlay = () => {
+            fileOperationOverlay.hidden = true;
+            inertElements.forEach(({ element, wasInert }) => { element.inert = wasInert; });
+            inertElements = [];
+            operationActive = false;
+            previousFocus?.focus();
+            previousFocus = null;
+        };
+        const showOperationError = (errors = []) => {
+            operationProgress.hidden = true;
+            operationPercent.hidden = true;
+            operationStatus.textContent = '';
+            errorMessage.textContent = errors.length > 0
+                ? fileOperationOverlay.dataset.validationMessage
+                : fileOperationOverlay.dataset.errorMessage;
+            errorList.replaceChildren(...errors.map((message) => {
+                const item = document.createElement('li');
+                item.textContent = message;
+                return item;
+            }));
+            errorList.hidden = errors.length === 0;
+            errorPanel.hidden = false;
+            closeButton.focus();
+        };
+        const downloadFilename = (disposition, fallback) => {
+            const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+            const plainName = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+            let filename = encodedName ?? plainName ?? fallback;
+            if (encodedName) {
+                try {
+                    filename = decodeURIComponent(encodedName);
+                } catch (error) {
+                    console.error('Unable to decode the generated file name.', error);
+                }
+            }
+
+            return filename.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, '_') || fallback;
+        };
+        const formatFileSize = (bytes) => {
+            const unit = bytes >= 1024 * 1024 ? 'MB' : 'KB';
+            const divisor = unit === 'MB' ? 1024 * 1024 : 1024;
+            const size = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(bytes / divisor);
+            return `${size} ${unit}`;
+        };
+
+        closeButton.addEventListener('click', closeOperationOverlay);
+        fileOperationOverlay.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !errorPanel.hidden) {
+                event.preventDefault();
+                closeOperationOverlay();
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+            }
+        });
+
+        const runFileOperation = async (source, request, form = null, focusTarget = source) => {
+            if (operationActive) {
+                return;
+            }
+
+            operationActive = true;
+            previousFocus = focusTarget instanceof HTMLElement ? focusTarget : null;
+            operationHeading.textContent = source.dataset.fileOperationTitle ?? '';
+            operationStatus.textContent = source.dataset.fileOperationMessage ?? '';
+            operationProgress.hidden = false;
+            operationProgress.removeAttribute('value');
+            operationPercent.hidden = false;
+            operationPercent.textContent = '';
+            errorPanel.hidden = true;
+            errorMessage.textContent = '';
+            errorList.replaceChildren();
+            errorList.hidden = true;
+            fileOperationOverlay.hidden = false;
+            inertElements = [...document.body.children]
+                .filter((element) => element !== fileOperationOverlay)
+                .map((element) => ({ element, wasInert: element.inert }));
+            inertElements.forEach(({ element }) => { element.inert = true; });
+            fileOperationOverlay.focus();
+
+            const submitButtons = form
+                ? [...form.querySelectorAll('button[type="submit"]')]
+                : [];
+            const submitButtonStates = submitButtons.map((button) => button.disabled);
+            if (form) {
+                form.setAttribute('aria-busy', 'true');
+                submitButtons.forEach((button) => { button.disabled = true; });
+            }
+
+            try {
+                const response = await request();
+                const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+                if (!response.ok || contentType.includes('application/json')) {
+                    let validationErrors = [];
+                    if (contentType.includes('application/json')) {
+                        let responseData = null;
+                        try {
+                            responseData = await response.json();
+                        } catch (error) {
+                            console.error('Unable to read the file operation response.', error);
+                        }
+                        if (responseData?.errors && typeof responseData.errors === 'object') {
+                            validationErrors = Object.values(responseData.errors)
+                                .flat()
+                                .filter((message) => typeof message === 'string');
+                        }
+                    }
+
+                    const error = new Error(`File operation failed with status ${response.status}.`);
+                    error.validationErrors = validationErrors;
+                    throw error;
+                }
+
+                const disposition = response.headers.get('content-disposition') ?? '';
+                const isDownload = /attachment/i.test(disposition)
+                    || contentType.includes('application/pdf')
+                    || contentType.includes('application/octet-stream');
+                if (!isDownload) {
+                    throw new Error('The server response did not contain a downloadable file.');
+                }
+
+                operationStatus.textContent = fileOperationOverlay.dataset.receivingMessage ?? '';
+                const contentLength = Number(response.headers.get('content-length'));
+                const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
+                if (hasContentLength) {
+                    operationProgress.value = 0;
+                    operationPercent.textContent = '0%';
+                }
+
+                const chunks = [];
+                let bytesReceived = 0;
+                const reader = response.body?.getReader();
+                if (reader) {
+                    while (true) {
+                        const { value, done } = await reader.read();
+                        if (done) {
+                            break;
+                        }
+
+                        chunks.push(value);
+                        bytesReceived += value.byteLength;
+                        if (hasContentLength) {
+                            const percent = Math.min(100, Math.round(bytesReceived / contentLength * 100));
+                            operationProgress.value = percent;
+                            operationPercent.textContent = `${percent}%`;
+                        }
+                    }
+                } else {
+                    chunks.push(await response.blob());
+                }
+
+                operationProgress.value = 100;
+                operationPercent.textContent = '100%';
+                const blob = new Blob(chunks, { type: contentType || 'application/octet-stream' });
+                const fallbackName = source.dataset.fileOperationFilename ?? 'generated-letter.pdf';
+                const anchor = document.createElement('a');
+                const objectUrl = URL.createObjectURL(blob);
+                anchor.href = objectUrl;
+                anchor.download = downloadFilename(disposition, fallbackName);
+                anchor.hidden = true;
+                document.body.append(anchor);
+                anchor.click();
+                anchor.remove();
+                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+
+                operationStatus.textContent = fileOperationOverlay.dataset.successMessage ?? '';
+                window.setTimeout(closeOperationOverlay, 700);
+            } catch (error) {
+                console.error('Unable to complete the generated file operation.', error);
+                showOperationError(Array.isArray(error?.validationErrors) ? error.validationErrors : []);
+            } finally {
+                if (form) {
+                    form.removeAttribute('aria-busy');
+                    submitButtons.forEach((button, index) => {
+                        button.disabled = submitButtonStates[index];
+                    });
+                }
+            }
+        };
+
+        document.querySelectorAll('[data-file-operation-link]').forEach((link) => {
+            if (!(link instanceof HTMLAnchorElement)) {
+                return;
+            }
+
+            link.addEventListener('click', (event) => {
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey
+                    || event.shiftKey || event.altKey || link.target === '_blank') {
+                    return;
+                }
+
+                event.preventDefault();
+                void runFileOperation(link, () => fetch(link.href, {
+                    headers: {
+                        Accept: 'application/json, application/pdf, application/octet-stream',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                }));
+            });
+        });
+
+        document.querySelectorAll('[data-file-operation-form]').forEach((form) => {
+            if (!(form instanceof HTMLFormElement)) {
+                return;
+            }
+
+            form.addEventListener('submit', (event) => {
+                event.preventDefault();
+                const focusTarget = event.submitter instanceof HTMLElement ? event.submitter : form;
+                void runFileOperation(form, () => fetch(form.action, {
+                    method: form.method.toUpperCase(),
+                    headers: {
+                        Accept: 'application/json, application/pdf, application/octet-stream',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: new FormData(form),
+                }), form, focusTarget);
+            });
+        });
+    }
+}
 
 const setSlideOverUrl = (dialog, open) => {
     const key = dialog.dataset.urlKey;

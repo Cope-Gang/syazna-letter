@@ -22,14 +22,14 @@ final class LetterPermissions
     /**
      * @return list<string>
      */
-    public function forMembership(?string $role, bool $isSuperAdmin): array
+    public function forMembership(?string $role, bool $isGlobalAdministrator): array
     {
         $permissions = [
             'letter.access',
             'letter.templates.view',
         ];
 
-        if ($isSuperAdmin || \in_array($role, ['admin', 'hr'], true)) {
+        if ($isGlobalAdministrator || \in_array($role, ['admin', 'hr'], true)) {
             $permissions = [
                 ...$permissions,
                 'letter.templates.manage',
@@ -41,7 +41,7 @@ final class LetterPermissions
             ];
         }
 
-        if ($isSuperAdmin) {
+        if ($isGlobalAdministrator) {
             $permissions[] = 'letter.organization.settings.manage';
         }
 
@@ -54,7 +54,32 @@ final class LetterPermissions
     public function allows(?array $identity, string $permission): bool
     {
         return $identity !== null
-            && (($identity['user']['is_super_admin'] ?? false) === true
+            && ($this->isGlobalAdministrator($identity)
                 || \in_array($permission, $identity['permissions'] ?? [], true));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $identity
+     */
+    public function isGlobalAdministrator(?array $identity): bool
+    {
+        return $identity !== null
+            && ($identity['user']['is_internal'] ?? false) === true;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $identity
+     */
+    public function canManageOrganizationMaintenance(?array $identity): bool
+    {
+        if ($identity === null) {
+            return false;
+        }
+
+        $user = $identity['user'] ?? null;
+        $membership = $identity['membership'] ?? null;
+
+        return \is_array($user) && ($user['is_super_admin'] ?? false) === true
+            || \is_array($membership) && ($membership['role'] ?? null) === 'admin';
     }
 }

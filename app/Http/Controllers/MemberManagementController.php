@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Support\CoreMembershipLetterPersonCode;
+use App\Support\LetterPermissions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -102,7 +103,7 @@ class MemberManagementController extends Controller
                 'users.name as user_name',
             ]);
         abort_if($existing === null, 404);
-        if (! $identity['user']['is_super_admin']
+        if (! app(LetterPermissions::class)->isGlobalAdministrator($identity)
             && $identity['membership']['role'] === 'hr'
             && $existing->role === 'admin') {
             abort(403);
@@ -340,7 +341,7 @@ class MemberManagementController extends Controller
     private function authorizeMemberManagement(array $identity): void
     {
         abort_unless(
-            $identity['user']['is_super_admin']
+            app(LetterPermissions::class)->isGlobalAdministrator($identity)
                 || \in_array($identity['membership']['role'] ?? null, ['admin', 'hr'], true),
             403,
         );
@@ -352,7 +353,7 @@ class MemberManagementController extends Controller
      */
     private function assignableRoles(array $identity): array
     {
-        return ! $identity['user']['is_super_admin']
+        return ! app(LetterPermissions::class)->isGlobalAdministrator($identity)
             && ($identity['membership']['role'] ?? null) === 'hr'
             ? ['hr', 'manager', 'supervisor', 'employee']
             : ['admin', 'hr', 'manager', 'supervisor', 'employee'];

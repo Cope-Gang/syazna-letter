@@ -12,11 +12,13 @@ use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\MemberManagementController;
 use App\Http\Controllers\OrganizationsController;
 use App\Http\Controllers\OrganizationSwitchController;
+use App\Http\Controllers\SuperAdminController;
 use App\Http\Controllers\SystemMaintenanceController;
 use App\Http\Controllers\WorkspaceController;
 use App\Models\LetterTemplate;
 use Illuminate\Support\Facades\Route;
 
+Route::view('/access-denied', 'auth.access-denied')->name('access.denied');
 Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
 Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('guest')->name('login.store');
 Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->middleware('auth')->name('logout');
@@ -29,7 +31,7 @@ Route::middleware(['letter.access', 'letter.maintenance'])->group(function () {
         ->middleware('can:letter.system.maintenance')
         ->name('maintenance.index');
     Route::patch('/maintenance/system-mode', [MaintenanceController::class, 'updateSystemMaintenanceMode'])
-        ->middleware('can:letter.system.maintenance')
+        ->middleware(['can:letter.system.maintenance', 'can:letter.organization.maintenance.manage'])
         ->name('maintenance.system-mode');
     Route::post('/maintenance/categories', [MaintenanceController::class, 'storeCategory'])
         ->middleware('can:letter.system.maintenance')
@@ -63,6 +65,12 @@ Route::middleware(['letter.access', 'letter.maintenance'])->group(function () {
         ->name('maintenance.types.status');
     Route::post('/locale/switch', LocaleSwitchController::class)->name('locale.switch');
     Route::post('/organizations/switch', OrganizationSwitchController::class)->name('organizations.switch');
+    Route::get('/syazna/super-admin', [SuperAdminController::class, 'index'])
+        ->middleware('can:letter.super-admin')
+        ->name('syazna.super-admin.index');
+    Route::post('/syazna/super-admin/reference-codes/backfill', [SuperAdminController::class, 'backfillReferenceCodes'])
+        ->middleware('can:letter.super-admin')
+        ->name('syazna.super-admin.reference-codes.backfill');
     Route::get('/syazna/organizations', [OrganizationsController::class, 'index'])
         ->middleware('can:letter.organization.settings.manage')
         ->name('syazna.organizations.index');

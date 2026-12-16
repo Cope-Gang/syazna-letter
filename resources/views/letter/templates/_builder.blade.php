@@ -116,7 +116,20 @@
     ])
 
     <div class="template-builder-grid">
-        <section class="template-editor-card" aria-label="{{ __('Template builder') }}">
+        <section class="template-editor-card" aria-label="{{ __('Template builder') }}" aria-busy="true">
+            <div class="template-editor-skeleton" data-template-editor-skeleton role="status">
+                <span class="sr-only">{{ __('Loading template editor') }}</span>
+                <div class="template-editor-skeleton-tabs" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <div class="template-editor-skeleton-panel" aria-hidden="true">
+                    <i class="template-editor-skeleton-line"></i>
+                    <div class="template-editor-skeleton-controls"><i></i><i></i><i></i><i></i></div>
+                    <i class="template-editor-skeleton-line"></i>
+                    <i class="template-editor-skeleton-line template-editor-skeleton-line-short"></i>
+                    <div class="template-editor-skeleton-workspace"></div>
+                </div>
+            </div>
             <div class="template-builder-tabs" role="tablist" aria-label="{{ __('Template sections') }}">
                 <button class="template-builder-tab" id="template-tab-fields" type="button" role="tab" aria-selected="false" aria-controls="template-panel-fields" data-template-tab="fields">{{ __('Request fields') }}</button>
                 <button class="template-builder-tab" id="template-tab-header" type="button" role="tab" aria-selected="false" aria-controls="template-panel-header" data-template-tab="header">{{ __('Header') }}</button>
@@ -227,6 +240,7 @@
                         <button type="button" class="template-tool-button" data-template-align="justify" aria-label="{{ __('Justify text') }}" title="{{ __('Justify text') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h14M3 8h14M3 12h14M3 16h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
                         <button type="button" class="template-tool-button" data-template-format="insertUnorderedList" aria-label="{{ __('Bulleted list') }}" title="{{ __('Bulleted list') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><circle cx="4" cy="5" r="1" fill="currentColor"/><circle cx="4" cy="10" r="1" fill="currentColor"/><circle cx="4" cy="15" r="1" fill="currentColor"/><path d="M8 5h9M8 10h9M8 15h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
                         <button type="button" class="template-tool-button" data-template-format="insertOrderedList" aria-label="{{ __('Numbered list') }}" title="{{ __('Numbered list') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4.5h2v2M3 6.5h2M3 10h2v2M3 12h2M3 15.5h2v2H3m5-13h9M8 10h9M8 16h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        <button type="button" class="template-tool-button" data-template-continue-numbering aria-label="{{ __('Continue numbering') }}" title="{{ __('Continue numbering') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M3 4h2v3H3m0 4h2v3H3m5-8h8M8 12h5m0-4 4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                         <button type="button" class="template-tool-button" data-template-format="outdent" aria-label="{{ __('Decrease indentation') }}" title="{{ __('Decrease indentation') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M9 4h8M9 8h8M9 12h8M9 16h8M6 7l-3 3 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                         <button type="button" class="template-tool-button" data-template-format="indent" aria-label="{{ __('Increase indentation') }}" title="{{ __('Increase indentation') }}"><svg class="template-tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path d="M9 4h8M9 8h8M9 12h8M9 16h8M3 7l3 3-3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                         <span class="template-toolbar-divider" aria-hidden="true"></span>
@@ -309,7 +323,14 @@
                 </div>
                 <span class="template-preview-status">{{ __('Updates as you edit') }}</span>
             </div>
-            <div class="template-paper-wrap">
+            <div class="template-paper-wrap" aria-busy="true">
+                <div class="preview-loading-skeleton" data-template-preview-skeleton role="status">
+                    <span class="sr-only">{{ __('Preparing letter preview') }}</span>
+                    <div class="preview-skeleton-sheet" aria-hidden="true">
+                        <i></i><i></i><i></i><i></i><i></i><i></i>
+                        <div></div>
+                    </div>
+                </div>
                 <div class="template-paper-pages" data-template-paper-pages>
                     <article class="template-paper" aria-label="{{ __('Letter preview, page :page', ['page' => 1]) }}" data-template-paper-page>
                         <header class="template-paper-header" data-template-paper-section="header"></header>

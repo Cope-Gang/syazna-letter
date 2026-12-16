@@ -107,7 +107,8 @@ class WorkspaceController extends Controller
         }
 
         $members = $memberQuery->orderBy('users.name')->paginate(15)->withQueryString();
-        $canManageMembers = $identity['user']['is_super_admin']
+        $isGlobalAdministrator = app(LetterPermissions::class)->isGlobalAdministrator($identity);
+        $canManageMembers = $isGlobalAdministrator
             || \in_array($identity['membership']['role'] ?? null, ['admin', 'hr'], true);
         $editingMember = null;
         $requestedDrawer = $request->query('drawer');
@@ -149,14 +150,14 @@ class WorkspaceController extends Controller
                 ]);
             abort_if($editingMember === null, 404);
             abort_if(
-                ! $identity['user']['is_super_admin']
+                ! $isGlobalAdministrator
                     && ($identity['membership']['role'] ?? null) === 'hr'
                     && $editingMember->role === 'admin',
                 403,
             );
         }
         $drawerOpen = \in_array($requestedDrawer, ['add', 'edit'], true);
-        $roleOptions = ! $identity['user']['is_super_admin']
+        $roleOptions = ! $isGlobalAdministrator
             && ($identity['membership']['role'] ?? null) === 'hr'
             ? ['hr' => 'HR', 'manager' => 'Manager', 'supervisor' => 'Supervisor', 'employee' => 'Employee']
             : ['admin' => 'Administrator', 'hr' => 'HR', 'manager' => 'Manager', 'supervisor' => 'Supervisor', 'employee' => 'Employee'];

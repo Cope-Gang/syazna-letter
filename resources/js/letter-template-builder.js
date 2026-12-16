@@ -45,6 +45,8 @@ const letterText = (key, replacements = {}) => {
 
     return text;
 };
+const parseListNumber = (value) => /^[1-9]\d{0,5}$/.test(value ?? '') ? Number(value) : null;
+const listMarkerPattern = /^[1-9]\d{0,5}(?:\.[1-9]\d{0,5}){0,31}$/;
 
 const escapeHtml = (value) => String(value)
     .replaceAll('&', '&amp;')
@@ -134,6 +136,19 @@ const sanitizeEditorHtml = (html) => {
                     element.setAttribute(attribute, 'true');
                 }
             });
+            const listNumber = node.getAttribute('data-letter-list-number') ?? '';
+            if (listMarkerPattern.test(listNumber)) {
+                element.setAttribute('data-letter-list-number', listNumber);
+            }
+            if (node.getAttribute('data-letter-list-container') === 'true') {
+                element.setAttribute('data-letter-list-container', 'true');
+            }
+        }
+        if (tag === 'ol') {
+            const start = node.getAttribute('start') ?? '';
+            if (parseListNumber(start) !== null) {
+                element.setAttribute('start', start);
+            }
         }
         if (isLayoutTable) {
             element.classList.add(tableClass);
@@ -235,7 +250,10 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     const saveProgress = saveOverlay?.querySelector('[data-template-save-progress]');
     const saveStatus = saveOverlay?.querySelector('[data-template-save-status]');
     const savePercent = saveOverlay?.querySelector('[data-template-save-percent]');
+    const editorCard = form.querySelector('.template-editor-card');
+    const editorSkeleton = form.querySelector('[data-template-editor-skeleton]');
     const paperPages = form.querySelector('[data-template-paper-pages]');
+    const previewSkeleton = form.querySelector('[data-template-preview-skeleton]');
     const pageCount = form.querySelector('[data-template-page-count]');
     const editors = [...form.querySelectorAll('[data-template-editor]')];
     const fields = parseTemplateFields(fieldsJson?.value ?? '[]');
@@ -253,6 +271,8 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
     if (!(fieldsJson instanceof HTMLTextAreaElement) || !(fieldList instanceof HTMLElement)
         || !(feedback instanceof HTMLElement) || !(paperPages instanceof HTMLElement)
+        || !(editorCard instanceof HTMLElement) || !(editorSkeleton instanceof HTMLElement)
+        || !(previewSkeleton instanceof HTMLElement)
         || !(pageCount instanceof HTMLElement)
         || !(saveOverlay instanceof HTMLElement) || !(saveProgress instanceof HTMLProgressElement)
         || !(saveStatus instanceof HTMLElement) || !(savePercent instanceof HTMLElement)) {
@@ -807,12 +827,23 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             renderSection('body'),
             renderSection('footer'),
         );
+        previewSkeleton.hidden = true;
+        paperPages.closest('.template-paper-wrap')?.removeAttribute('aria-busy');
     };
 
     let previousPreviewWidth = 0;
+    let editorReady = false;
     const previewResizeObserver = new ResizeObserver((entries) => {
         const width = entries[0]?.contentRect.width ?? 0;
-        if (width <= 0 || Math.abs(width - previousPreviewWidth) < 1) {
+        if (width <= 0) {
+            return;
+        }
+
+        if (!editorReady) {
+            previousPreviewWidth = width;
+            return;
+        }
+        if (Math.abs(width - previousPreviewWidth) < 1) {
             return;
         }
 
@@ -1056,7 +1087,74 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         selection?.addRange(range);
     };
 
+    const normalizeListNesting = (editor) => {
+        editor.querySelectorAll('ol, ul').forEach((list) => {
+            let previousListItem = null;
+
+            [...list.children].forEach((child) => {
+                if (child instanceof HTMLLIElement) {
+                    previousListItem = child;
+                } else if (previousListItem
+                    && (child instanceof HTMLOListElement || child instanceof HTMLUListElement)) {
+                    previousListItem.append(child);
+                }
+            });
+        });
+    };
+
     const syncOrderedListMarkers = (editor) => {
+        normalizeListNesting(editor);
+
+        const hasMeaningfulContent = (node) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                return Boolean(node.textContent?.trim());
+            }
+            if (!(node instanceof Element)
+                || ['ol', 'ul', 'br'].includes(node.tagName.toLowerCase())) {
+                return false;
+            }
+            if (['img', 'hr', 'table'].includes(node.tagName.toLowerCase())) {
+                return true;
+            }
+
+            return [...node.childNodes].some(hasMeaningfulContent);
+        };
+        const syncListNumbers = (node, parentNumbers = []) => {
+            if (node instanceof HTMLOListElement || node instanceof HTMLUListElement) {
+                const isOrdered = node instanceof HTMLOListElement;
+                let nextNumber = isOrdered ? parseListNumber(node.getAttribute('start')) ?? 1 : null;
+                [...node.children].forEach((child) => {
+                    if (!(child instanceof HTMLLIElement)) {
+                        syncListNumbers(child, parentNumbers);
+                        return;
+                    }
+
+                    let childNumbers = parentNumbers;
+                    if (isOrdered) {
+                        const itemNumber = nextNumber;
+                        child.setAttribute('data-letter-list-number', [...parentNumbers, itemNumber].join('.'));
+                        childNumbers = [...parentNumbers, itemNumber];
+                        nextNumber = itemNumber + 1;
+                    } else {
+                        child.removeAttribute('data-letter-list-number');
+                    }
+
+                    const hasNestedList = child.querySelector('ol, ul') !== null;
+                    if (isOrdered && hasNestedList && !hasMeaningfulContent(child)) {
+                        child.setAttribute('data-letter-list-container', 'true');
+                    } else {
+                        child.removeAttribute('data-letter-list-container');
+                    }
+
+                    [...child.childNodes].forEach((nested) => syncListNumbers(nested, childNumbers));
+                });
+                return;
+            }
+
+            [...node.childNodes].forEach((child) => syncListNumbers(child, parentNumbers));
+        };
+        syncListNumbers(editor);
+
         editor.querySelectorAll('li').forEach((listItem) => {
             const textNodes = [];
             const walker = document.createTreeWalker(listItem, NodeFilter.SHOW_TEXT);
@@ -1613,6 +1711,9 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             }
             drawArtwork();
             updatePreview();
+            editorReady = true;
+            editorCard.removeAttribute('aria-busy');
+            editorSkeleton.remove();
         }
     };
 
@@ -1870,6 +1971,86 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             saveEditorSelection(activeEditor);
             updateHiddenSection(activeEditor);
             updatePreview();
+        });
+    });
+
+    form.querySelectorAll('[data-template-continue-numbering]').forEach((button) => {
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        button.addEventListener('click', () => {
+            if (!(activeEditor instanceof HTMLElement)) {
+                return;
+            }
+
+            restoreEditorSelection(activeEditor);
+            const selectedOrderedList = () => {
+                const selection = window.getSelection();
+                if (!selection?.rangeCount) {
+                    return null;
+                }
+
+                const node = selection.getRangeAt(0).startContainer;
+                const element = node instanceof Element ? node : node.parentElement;
+                const listItem = element?.closest('li');
+                return listItem instanceof HTMLLIElement
+                    && activeEditor.contains(listItem)
+                    && listItem.parentElement instanceof HTMLOListElement
+                    ? listItem.parentElement
+                    : null;
+            };
+            const currentListDepth = (list) => {
+                let depth = 0;
+                for (let ancestor = list.parentElement; ancestor && ancestor !== activeEditor; ancestor = ancestor.parentElement) {
+                    if (ancestor instanceof HTMLOListElement || ancestor instanceof HTMLUListElement) {
+                        depth += 1;
+                    }
+                }
+                return depth;
+            };
+            const listContext = (list) => ({
+                parentItem: list.parentElement?.closest('li') ?? null,
+                boundary: list.closest('td, th, blockquote'),
+            });
+            let currentList = selectedOrderedList();
+            if (!currentList) {
+                document.execCommand('insertOrderedList', false);
+                normalizeListNesting(activeEditor);
+                currentList = selectedOrderedList();
+            }
+            if (!currentList) {
+                setFeedback(letterText('A numbered list could not be created at the current selection.'), true);
+                return;
+            }
+
+            const lists = [...activeEditor.querySelectorAll('ol')];
+            const currentIndex = lists.indexOf(currentList);
+            const context = listContext(currentList);
+            let previousList = null;
+            for (let index = currentIndex - 1; index >= 0; index -= 1) {
+                const candidate = lists[index];
+                const candidateContext = listContext(candidate);
+                if (currentListDepth(candidate) === currentListDepth(currentList)
+                    && candidateContext.parentItem === context.parentItem
+                    && candidateContext.boundary === context.boundary) {
+                    previousList = candidate;
+                    break;
+                }
+            }
+
+            if (previousList) {
+                let nextNumber = parseListNumber(previousList.getAttribute('start')) ?? 1;
+                [...previousList.children]
+                    .filter((child) => child instanceof HTMLLIElement)
+                    .forEach(() => { nextNumber += 1; });
+                currentList.setAttribute('start', String(nextNumber));
+            }
+
+            syncOrderedListMarkers(activeEditor);
+            saveEditorSelection(activeEditor);
+            updateHiddenSection(activeEditor);
+            updatePreview();
+            setFeedback(previousList
+                ? ''
+                : letterText('No previous numbered list was found; the current list number was kept.'));
         });
     });
 
@@ -2387,7 +2568,9 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     });
 
     updatePlaceholderSelects();
-    drawArtwork();
-    updatePreview();
-    void initializeArtwork();
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            void initializeArtwork();
+        });
+    });
 });

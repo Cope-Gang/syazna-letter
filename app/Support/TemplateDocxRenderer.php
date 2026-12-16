@@ -87,14 +87,10 @@ final class TemplateDocxRenderer
             }
 
             $writer = IOFactory::createWriter($document, 'Word2007');
-            ob_start();
-
-            try {
-                $writer->save('php://output');
-                $docx = ob_get_contents();
-            } finally {
-                ob_end_clean();
-            }
+            $docxPath = $tempDirectory.DIRECTORY_SEPARATOR.'template.docx';
+            $writer->save($docxPath);
+            $this->applyHierarchicalListNumbering($docxPath);
+            $docx = file_get_contents($docxPath);
 
             if (! \is_string($docx) || ! str_starts_with($docx, "PK\x03\x04")) {
                 throw new RuntimeException('The DOCX document could not be generated.');
@@ -106,6 +102,93 @@ final class TemplateDocxRenderer
             if (! File::deleteDirectory($tempDirectory)) {
                 throw new RuntimeException('The temporary DOCX export data could not be cleared.');
             }
+        }
+    }
+
+    private function applyHierarchicalListNumbering(string $docxPath): void
+    {
+        $zip = new \ZipArchive;
+        if ($zip->open($docxPath) !== true) {
+            throw new RuntimeException('The DOCX numbering data could not be opened.');
+        }
+
+        $closeSucceeded = false;
+        try {
+            $numberingXml = $zip->getFromName('word/numbering.xml');
+            if (\is_string($numberingXml)) {
+                $document = new DOMDocument('1.0', 'UTF-8');
+                if (! $document->loadXML($numberingXml, LIBXML_NONET)) {
+                    throw new RuntimeException('The DOCX numbering data could not be parsed.');
+                }
+
+                $namespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+                $abstractNumbers = $document->getElementsByTagNameNS($namespace, 'abstractNum');
+                foreach ($abstractNumbers as $abstractNumber) {
+                    if (! $abstractNumber instanceof DOMElement) {
+                        continue;
+                    }
+
+                    $levels = $abstractNumber->getElementsByTagNameNS($namespace, 'lvl');
+                    $firstLevel = $levels->item(0);
+                    if (! $firstLevel instanceof DOMElement || $firstLevel->getAttributeNS($namespace, 'ilvl') !== '0') {
+                        continue;
+                    }
+
+                    $firstLevelFormat = $firstLevel->getElementsByTagNameNS($namespace, 'numFmt')->item(0);
+                    if (! $firstLevelFormat instanceof DOMElement
+                        || $firstLevelFormat->getAttributeNS($namespace, 'val') !== 'decimal') {
+                        continue;
+                    }
+
+                    foreach ($levels as $level) {
+                        if (! $level instanceof DOMElement) {
+                            continue;
+                        }
+
+                        $levelIndex = filter_var(
+                            $level->getAttributeNS($namespace, 'ilvl'),
+                            FILTER_VALIDATE_INT,
+                        );
+                        if (! \is_int($levelIndex) || $levelIndex < 0 || $levelIndex > 8) {
+                            continue;
+                        }
+
+                        $format = $level->getElementsByTagNameNS($namespace, 'numFmt')->item(0);
+                        $label = $level->getElementsByTagNameNS($namespace, 'lvlText')->item(0);
+                        $suffix = $level->getElementsByTagNameNS($namespace, 'suff')->item(0);
+                        $justification = $level->getElementsByTagNameNS($namespace, 'lvlJc')->item(0);
+                        $indent = $level->getElementsByTagNameNS($namespace, 'ind')->item(0);
+                        if (! $format instanceof DOMElement || ! $label instanceof DOMElement
+                            || ! $suffix instanceof DOMElement || ! $justification instanceof DOMElement
+                            || ! $indent instanceof DOMElement) {
+                            throw new RuntimeException('The DOCX numbering level could not be updated.');
+                        }
+
+                        $format->setAttributeNS($namespace, 'w:val', 'decimal');
+                        $label->setAttributeNS(
+                            $namespace,
+                            'w:val',
+                            '%'.implode('.%', range(1, $levelIndex + 1)).'.  ',
+                        );
+                        $suffix->setAttributeNS($namespace, 'w:val', 'nothing');
+                        $justification->setAttributeNS($namespace, 'w:val', 'right');
+                        $indent->setAttributeNS($namespace, 'w:hanging', '600');
+                    }
+                }
+
+                $updatedNumberingXml = $document->saveXML();
+                if (! \is_string($updatedNumberingXml)
+                    || ! $zip->deleteName('word/numbering.xml')
+                    || ! $zip->addFromString('word/numbering.xml', $updatedNumberingXml)) {
+                    throw new RuntimeException('The DOCX numbering data could not be saved.');
+                }
+            }
+        } finally {
+            $closeSucceeded = $zip->close();
+        }
+
+        if (! $closeSucceeded) {
+            throw new RuntimeException('The DOCX numbering data could not be finalized.');
         }
     }
 
