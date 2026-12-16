@@ -1,5 +1,5 @@
 import './letter-template-builder.js';
-import { paginateTableAcrossPages } from './letter-table-pagination.js';
+import { paginateContentNodes } from './letter-content-pagination.js';
 
 const letterText = (key) => window.letterStrings?.[key] ?? key;
 const dashboardLayout = document.querySelector('.dashboard-layout');
@@ -473,59 +473,6 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
         return content;
     };
 
-    const createTextFragment = (source, textNodes, start, end) => {
-        if (source.nodeType === Node.TEXT_NODE) {
-            return document.createTextNode((source.textContent ?? '').slice(start, end));
-        }
-
-        const findTextPosition = (target) => {
-            let offset = 0;
-            for (const textNode of textNodes) {
-                const length = textNode.textContent?.length ?? 0;
-                if (target <= offset + length) {
-                    return { node: textNode, offset: target - offset };
-                }
-                offset += length;
-            }
-
-            const lastNode = textNodes[textNodes.length - 1];
-            return { node: lastNode, offset: lastNode.textContent?.length ?? 0 };
-        };
-        const range = document.createRange();
-        const rangeStart = findTextPosition(start);
-        const rangeEnd = findTextPosition(end);
-        range.setStart(rangeStart.node, rangeStart.offset);
-        range.setEnd(rangeEnd.node, rangeEnd.offset);
-
-        const wrapper = source.cloneNode(false);
-        const fragment = range.cloneContents();
-        const startingListItem = rangeStart.node.parentElement?.closest('li');
-        if (start > 0 && startingListItem instanceof HTMLLIElement
-            && startingListItem.hasAttribute('data-letter-list-number')) {
-            const continuation = [...fragment.querySelectorAll('li[data-letter-list-number]')]
-                .find((item) => item.getAttribute('data-letter-list-number')
-                    === startingListItem.getAttribute('data-letter-list-number'));
-            continuation?.setAttribute('data-letter-list-continuation', 'true');
-        }
-        wrapper.append(fragment);
-
-        return wrapper;
-    };
-
-    const getTextNodes = (source) => {
-        if (source.nodeType === Node.TEXT_NODE) {
-            return [source];
-        }
-
-        const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
-        const textNodes = [];
-        while (walker.nextNode()) {
-            textNodes.push(walker.currentNode);
-        }
-
-        return textNodes;
-    };
-
     const scalePreviewTypography = (container, scale, normalizeBodyLineHeight = false) => {
         const elements = [container, ...container.querySelectorAll('[style]')];
         elements.forEach((element) => {
@@ -707,139 +654,12 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
             return currentPage;
         };
 
-        const wrapNode = (node, wrappers) => {
-            let wrappedNode = node;
-            [...wrappers].reverse().forEach((wrapper) => {
-                const parent = wrapper.cloneNode(false);
-                parent.append(wrappedNode);
-                wrappedNode = parent;
-            });
-
-            return wrappedNode;
-        };
-
-        const paginateTextNode = (source, startPage, wrappers) => {
-            const textNodes = getTextNodes(source);
-            const fullText = source.textContent ?? '';
-            let offset = 0;
-            let activePage = startPage;
-
-            while (offset < fullText.length) {
-                const body = activePage.body;
-                let low = offset + 1;
-                let high = fullText.length;
-                let bestFit = offset;
-
-                while (low <= high) {
-                    const end = Math.floor((low + high) / 2);
-                    const candidate = wrapNode(
-                        createTextFragment(source, textNodes, offset, end),
-                        wrappers,
-                    );
-                    body.append(candidate);
-                    const fits = body.scrollHeight <= body.clientHeight + 1;
-                    candidate.remove();
-                    if (fits) {
-                        bestFit = end;
-                        low = end + 1;
-                    } else {
-                        high = end - 1;
-                    }
-                }
-
-                if (bestFit === offset) {
-                    if (body.childNodes.length > 0) {
-                        activePage = createNextPage();
-                        continue;
-                    }
-                    bestFit = Math.min(fullText.length, offset + 1);
-                } else if (bestFit < fullText.length) {
-                    let wordBoundary = bestFit;
-                    while (wordBoundary > offset
-                        && !/\s/.test(fullText[wordBoundary - 1])
-                        && !(/[.!?]/.test(fullText[wordBoundary - 1])
-                            && fullText[wordBoundary] !== undefined
-                            && !/\s/.test(fullText[wordBoundary]))) {
-                        wordBoundary -= 1;
-                    }
-                    if (wordBoundary > offset) {
-                        bestFit = wordBoundary;
-                    }
-                }
-
-                body.append(wrapNode(
-                    createTextFragment(source, textNodes, offset, bestFit),
-                    wrappers,
-                ));
-                offset = bestFit;
-                if (offset < fullText.length) {
-                    activePage = createNextPage();
-                }
-            }
-
-            return activePage;
-        };
-
         const bodyContent = sections.get('body');
         if (!(bodyContent instanceof DocumentFragment)) {
             console.error('The letter preview is missing body content.');
             return;
         }
-        const blockTags = new Set(['div', 'p', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'table', 'blockquote', 'hr']);
-        const appendNodeToPages = (sourceNode, wrappers = []) => {
-            if (sourceNode instanceof HTMLElement
-                && sourceNode.tagName.toLowerCase() === 'div'
-                && [...sourceNode.children].some((child) => blockTags.has(child.tagName.toLowerCase()))) {
-                [...sourceNode.childNodes].forEach((child) => {
-                    appendNodeToPages(child, [...wrappers, sourceNode]);
-                });
-                return;
-            }
-
-            let body = currentPage.body;
-            const candidate = wrapNode(sourceNode.cloneNode(true), wrappers);
-            body.append(candidate);
-            if (body.scrollHeight <= body.clientHeight + 1) {
-                return;
-            }
-
-            candidate.remove();
-            if (body.childNodes.length > 0) {
-                currentPage = createNextPage();
-                body = currentPage.body;
-                body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
-                if (body.scrollHeight <= body.clientHeight + 1) {
-                    return;
-                }
-                body.replaceChildren();
-            }
-
-            if (sourceNode instanceof HTMLTableElement && sourceNode.rows.length > 0) {
-                const tablePage = paginateTableAcrossPages(
-                    sourceNode,
-                    currentPage,
-                    createNextPage,
-                    (page) => page.body,
-                    (table, page) => {
-                        const mount = wrapNode(table, wrappers);
-                        page.body.append(mount);
-                        return mount;
-                    },
-                );
-                if (tablePage !== null) {
-                    currentPage = tablePage;
-                    return;
-                }
-            }
-
-            if ((sourceNode.textContent ?? '').length > 0) {
-                currentPage = paginateTextNode(sourceNode, currentPage, wrappers);
-                return;
-            }
-
-            currentPage.body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
-        };
-        [...bodyContent.childNodes].forEach((sourceNode) => appendNodeToPages(sourceNode));
+        currentPage = paginateContentNodes(bodyContent.childNodes, currentPage, createNextPage);
 
         const pageText = letterText(pageNumber === 1 ? ':count A4 page' : ':count A4 pages');
         pageCount.textContent = pageText.replace(':count', String(pageNumber));

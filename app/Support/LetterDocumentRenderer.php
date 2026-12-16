@@ -2,8 +2,12 @@
 
 namespace App\Support;
 
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use Dompdf\Dompdf;
 use Dompdf\Options;
+use RuntimeException;
 
 final class LetterDocumentRenderer
 {
@@ -25,6 +29,7 @@ final class LetterDocumentRenderer
 
     public function renderPdf(string $bodyHtml, string $headerHtml = '', string $footerHtml = ''): string
     {
+        $bodyHtml = $this->addPdfListMarkers($bodyHtml);
         $bodyHtml = $this->normalizePdfFontFamilies($this->normalizePdfLineHeights($bodyHtml));
         $headerHtml = $this->normalizePdfFontFamilies($headerHtml);
         $footerHtml = $this->normalizePdfFontFamilies($footerHtml);
@@ -66,6 +71,69 @@ final class LetterDocumentRenderer
         $renderer->render();
 
         return $renderer->output();
+    }
+
+    private function addPdfListMarkers(string $bodyHtml): string
+    {
+        $document = new DOMDocument('1.0', 'UTF-8');
+        $previousErrorMode = libxml_use_internal_errors(true);
+        try {
+            $loaded = $document->loadHTML(
+                '<?xml encoding="UTF-8"><div id="letter-pdf-body-content">'.$bodyHtml.'</div>',
+                LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD,
+            );
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousErrorMode);
+        }
+
+        if (! $loaded) {
+            throw new RuntimeException('The letter body could not be prepared for PDF list numbering.');
+        }
+
+        $xpath = new DOMXPath($document);
+        $container = $xpath->query('//*[@id="letter-pdf-body-content"]')->item(0);
+        if (! $container) {
+            throw new RuntimeException('The PDF letter body container is missing.');
+        }
+
+        foreach ($xpath->query(
+            './/li[@data-letter-list-number and not(@data-letter-list-container="true")]',
+            $container,
+        ) as $listItem) {
+            if (! $listItem instanceof DOMElement) {
+                continue;
+            }
+
+            $marker = $document->createElement('span');
+            $classes = ['letter-pdf-list-marker'];
+            foreach ([
+                'data-letter-marker-bold' => 'letter-pdf-list-marker-bold',
+                'data-letter-marker-italic' => 'letter-pdf-list-marker-italic',
+                'data-letter-marker-underline' => 'letter-pdf-list-marker-underline',
+            ] as $attribute => $class) {
+                if ($listItem->getAttribute($attribute) === 'true') {
+                    $classes[] = $class;
+                }
+            }
+            $marker->setAttribute('class', implode(' ', $classes));
+
+            $marker->appendChild($document->createTextNode(
+                $listItem->getAttribute('data-letter-list-number').".\u{00A0}\u{00A0}",
+            ));
+            $listItem->insertBefore($marker, $listItem->firstChild);
+        }
+
+        $html = '';
+        foreach ($container->childNodes as $child) {
+            $serialized = $document->saveHTML($child);
+            if ($serialized === false) {
+                throw new RuntimeException('The PDF letter body could not be serialized.');
+            }
+            $html .= $serialized;
+        }
+
+        return $html;
     }
 
     /**
@@ -165,15 +233,13 @@ final class LetterDocumentRenderer
             .'.letter-pdf-body ul { list-style-type: disc; }'
             .'.letter-pdf-body ol { list-style: none; }'
             .'.letter-pdf-body ol li { position: relative; }'
-            .'.letter-pdf-body ol li:before { position: absolute; left: -18pt; width: 15pt; content: attr(data-letter-list-number) ".\00a0\00a0"; text-align: right; white-space: nowrap; }'
-            .'.letter-pdf-body ol ol li:before { left: auto; right: 100%; margin-right: 3pt; width: auto; content: attr(data-letter-list-number) ".\00a0\00a0"; }'
-            .'.letter-pdf-body ol li[data-letter-list-container="true"]:before { content: none; }'
-            .'.letter-pdf-body ol li[data-letter-marker-bold="true"]:before { font-weight: 700; }'
-            .'.letter-pdf-body ol li[data-letter-marker-italic="true"]:before { font-style: italic; }'
-            .'.letter-pdf-body ol li[data-letter-marker-underline="true"]:before { text-decoration: underline; }'
+            .'.letter-pdf-body .letter-pdf-list-marker { position: relative; left: -3pt; display: inline-block; width: 0; text-align: right; white-space: nowrap; }'
+            .'.letter-pdf-body .letter-pdf-list-marker-bold { font-weight: 700; }'
+            .'.letter-pdf-body .letter-pdf-list-marker-italic { font-style: italic; }'
+            .'.letter-pdf-body .letter-pdf-list-marker-underline { text-decoration: underline; }'
             .'.letter-pdf-body blockquote { margin: 0 0 7.8pt 18pt; }'
             .'.letter-pdf-body ul ul, .letter-pdf-body ul ol, .letter-pdf-body ol ul, .letter-pdf-body ol ol { margin-bottom: 0; }'
-            .'.letter-pdf-body li { margin: 0; padding: 0; }'
+            .'.letter-pdf-body li { margin: 0; padding: 0; page-break-inside: avoid; }'
             .'.letter-pdf-body img { display: block; margin: 4.8pt 0; }'
             .'table { border-collapse: collapse; width: 100%; }'
             .'th, td { border: 1px solid #cbd2df; padding: 6px; }'
