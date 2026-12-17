@@ -339,12 +339,15 @@ export const paginateContentNodes = (sourceNodes, startPage, createNextPage) => 
 
         candidate.remove();
         if (body.childNodes.length > 0) {
-            currentPage = createNextPage();
-            currentPage.body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
-            if (currentPage.body.scrollHeight <= currentPage.body.clientHeight + 1) {
+            const existingChildren = [...body.childNodes];
+            body.replaceChildren(candidate);
+            const fitsOnEmptyPage = body.scrollHeight <= body.clientHeight + 1;
+            body.replaceChildren(...existingChildren);
+            if (fitsOnEmptyPage) {
+                currentPage = createNextPage();
+                currentPage.body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
                 return;
             }
-            currentPage.body.replaceChildren();
         }
 
         if (sourceNode instanceof HTMLTableElement && sourceNode.rows.length > 0) {
@@ -370,6 +373,9 @@ export const paginateContentNodes = (sourceNodes, startPage, createNextPage) => 
             return;
         }
 
+        if (body.childNodes.length > 0) {
+            currentPage = createNextPage();
+        }
         currentPage.body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
     };
 
