@@ -78,15 +78,21 @@ const safeEditorStyle = (style, allowFontSize = false) => {
             ? ['left', 'center', 'right', 'justify'].includes(value)
             : property === 'line-height'
                 ? isSafeLineHeight(value)
-                : property === 'font-family'
-                    ? editorFontFamilies.some((family) => family.toLowerCase() === value.replace(/^['"]|['"]$/g, ''))
-                : allowFontSize && property === 'font-size'
-                    ? /^(?:[1-6]?\d(?:\.\d+)?)(?:pt|px|em|%)$/.test(value)
-                    : ['width', 'max-width'].includes(property)
-                        ? /^(?:100|[1-9]?\d)(?:\.\d+)?%$|^(?:[1-9]\d{0,2}|1[01]\d{2}|1200)px$|^auto$/.test(value)
-                        : property === 'height'
-                            ? /^(?:[1-9]\d{0,2}|1[0-5]\d{2}|1600)px$|^auto$/.test(value)
-                            : false;
+                : property === 'font-weight'
+                    ? /^(?:normal|bold|bolder|lighter|[1-9]00)$/.test(value)
+                    : property === 'font-style'
+                        ? ['normal', 'italic', 'oblique'].includes(value)
+                        : property === 'text-decoration' || property === 'text-decoration-line'
+                            ? value.split(/\s+/).every((decoration) => ['none', 'underline', 'overline', 'line-through'].includes(decoration))
+                            : property === 'font-family'
+                                ? editorFontFamilies.some((family) => family.toLowerCase() === value.replace(/^['"]|['"]$/g, ''))
+                                : allowFontSize && property === 'font-size'
+                                    ? /^(?:[1-6]?\d(?:\.\d+)?)(?:pt|px|em|%)$/.test(value)
+                                    : ['width', 'max-width'].includes(property)
+                                        ? /^(?:100|[1-9]?\d)(?:\.\d+)?%$|^(?:[1-9]\d{0,2}|1[01]\d{2}|1200)px$|^auto$/.test(value)
+                                        : property === 'height'
+                                            ? /^(?:[1-9]\d{0,2}|1[0-5]\d{2}|1600)px$|^auto$/.test(value)
+                                            : false;
 
         if (valid) {
             declarations.push(`${property}:${value}`);
@@ -1886,29 +1892,15 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 selectEditorImage(editor, event.target);
             }
         });
-        editor.addEventListener('copy', (event) => {
-            const range = getEditorRange(editor);
-            if (!event.clipboardData || !range || range.collapsed) {
-                return;
-            }
-
-            const text = range.toString();
-            if (!text) {
-                return;
-            }
-
-            event.preventDefault();
-            event.clipboardData.clearData();
-            event.clipboardData.setData('text/plain', text);
-        });
         editor.addEventListener('paste', (event) => {
             event.preventDefault();
+            const html = sanitizeEditorHtml(event.clipboardData?.getData('text/html') ?? '');
             const text = getPlainTextFromTransfer(event.clipboardData);
-            if (text === null || text === '') {
-                return;
+            if (html !== '') {
+                document.execCommand('insertHTML', false, html);
+            } else if (text !== null && text !== '') {
+                document.execCommand('insertText', false, text);
             }
-
-            document.execCommand('insertText', false, text);
         });
         editor.addEventListener('dragstart', (event) => {
             const range = getEditorRange(editor);

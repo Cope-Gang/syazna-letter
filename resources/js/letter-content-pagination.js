@@ -338,17 +338,6 @@ export const paginateContentNodes = (sourceNodes, startPage, createNextPage) => 
         }
 
         candidate.remove();
-        if (body.childNodes.length > 0) {
-            const existingChildren = [...body.childNodes];
-            body.replaceChildren(candidate);
-            const fitsOnEmptyPage = body.scrollHeight <= body.clientHeight + 1;
-            body.replaceChildren(...existingChildren);
-            if (fitsOnEmptyPage) {
-                currentPage = createNextPage();
-                currentPage.body.append(wrapNode(sourceNode.cloneNode(true), wrappers));
-                return;
-            }
-        }
 
         if (sourceNode instanceof HTMLTableElement && sourceNode.rows.length > 0) {
             const tablePage = paginateTableAcrossPages(
