@@ -1016,8 +1016,52 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     };
 
+    const orderedListDepth = (list, editor) => {
+        let depth = 0;
+        for (let ancestor = list.parentElement; ancestor && ancestor !== editor; ancestor = ancestor.parentElement) {
+            if (ancestor instanceof HTMLOListElement || ancestor instanceof HTMLUListElement) {
+                depth += 1;
+            }
+        }
+        return depth;
+    };
+
+    const orderedListContext = (list) => ({
+        parentItem: list.parentElement?.closest('li') ?? null,
+        boundary: list.closest('td, th, blockquote'),
+    });
+
+    const previousOrderedList = (lists, index, editor) => {
+        const currentList = lists[index];
+        if (!(currentList instanceof HTMLOListElement)) {
+            return null;
+        }
+
+        const depth = orderedListDepth(currentList, editor);
+        const context = orderedListContext(currentList);
+        for (let candidateIndex = index - 1; candidateIndex >= 0; candidateIndex -= 1) {
+            const candidate = lists[candidateIndex];
+            const candidateContext = orderedListContext(candidate);
+            if (orderedListDepth(candidate, editor) === depth
+                && candidateContext.parentItem === context.parentItem
+                && candidateContext.boundary === context.boundary) {
+                return candidate;
+            }
+        }
+
+        return null;
+    };
+
     const syncOrderedListMarkers = (editor) => {
         normalizeListNesting(editor);
+
+        const orderedLists = [...editor.querySelectorAll('ol')];
+        orderedLists.forEach((list, index) => {
+            const start = parseListNumber(list.getAttribute('start'));
+            if (start !== null && start > 1 && !previousOrderedList(orderedLists, index, editor)) {
+                list.removeAttribute('start');
+            }
+        });
 
         const hasMeaningfulContent = (node) => {
             if (node.nodeType === Node.TEXT_NODE) {
@@ -1111,6 +1155,53 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             });
         });
     };
+
+    const getEditorRange = (editor) => {
+        const selection = window.getSelection();
+        if (!selection?.rangeCount) {
+            return null;
+        }
+
+        const range = selection.getRangeAt(0);
+        return editor.contains(range.startContainer) && editor.contains(range.endContainer)
+            ? range
+            : null;
+    };
+
+    const getPlainTextFromTransfer = (transfer) => {
+        if (!transfer) {
+            return null;
+        }
+
+        const plainText = transfer.getData('text/plain');
+        if (plainText !== '') {
+            return plainText;
+        }
+
+        const html = transfer.getData('text/html');
+        if (html === '') {
+            return null;
+        }
+
+        return new DOMParser().parseFromString(html, 'text/html').body.innerText;
+    };
+
+    const getCaretRangeAtPoint = (editor, x, y) => {
+        const caretPosition = document.caretPositionFromPoint?.(x, y);
+        if (caretPosition && editor.contains(caretPosition.offsetNode)) {
+            const range = document.createRange();
+            range.setStart(caretPosition.offsetNode, caretPosition.offset);
+            range.collapse(true);
+            return range;
+        }
+
+        const range = document.caretRangeFromPoint?.(x, y);
+        return range && editor.contains(range.startContainer) ? range : null;
+    };
+
+    const isTextTransfer = (transfer) => transfer
+        && [...transfer.types].some((type) => type === 'text/plain' || type === 'text/html');
+    let activeEditorDrag = null;
 
     const getBlockToStartListAfter = (editor) => {
         const selection = window.getSelection();
@@ -1213,9 +1304,15 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                     followingNode = nextNode;
                 }
                 if (followingList instanceof HTMLOListElement) {
-                    const nextNumber = (parseListNumber(list.getAttribute('start')) ?? 1) + listItemIndex + 1;
+                    const nextNumber = (parseListNumber(list.getAttribute('start')) ?? 1)
+                        + listItemIndex
+                        + (hasPreviousItems ? 1 : 0);
                     if (parseListNumber(String(nextNumber)) !== null) {
-                        followingList.setAttribute('start', String(nextNumber));
+                        if (nextNumber === 1) {
+                            followingList.removeAttribute('start');
+                        } else {
+                            followingList.setAttribute('start', String(nextNumber));
+                        }
                     }
                 }
             }
@@ -1595,10 +1692,105 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 selectEditorImage(editor, event.target);
             }
         });
+        editor.addEventListener('copy', (event) => {
+            const range = getEditorRange(editor);
+            if (!event.clipboardData || !range || range.collapsed) {
+                return;
+            }
+
+            const text = range.toString();
+            if (!text) {
+                return;
+            }
+
+            event.preventDefault();
+            event.clipboardData.clearData();
+            event.clipboardData.setData('text/plain', text);
+        });
         editor.addEventListener('paste', (event) => {
             event.preventDefault();
-            const text = event.clipboardData?.getData('text/plain') ?? '';
+            const text = getPlainTextFromTransfer(event.clipboardData);
+            if (text === null || text === '') {
+                return;
+            }
+
             document.execCommand('insertText', false, text);
+        });
+        editor.addEventListener('dragstart', (event) => {
+            const range = getEditorRange(editor);
+            if (!event.dataTransfer || !range || range.collapsed) {
+                return;
+            }
+
+            const text = range.toString();
+            if (!text) {
+                return;
+            }
+
+            event.dataTransfer.clearData();
+            event.dataTransfer.setData('text/plain', text);
+            event.dataTransfer.effectAllowed = 'copyMove';
+            activeEditorDrag = { editor, range: range.cloneRange() };
+        });
+        editor.addEventListener('dragend', () => {
+            if (activeEditorDrag?.editor === editor) {
+                activeEditorDrag = null;
+            }
+        });
+        editor.addEventListener('dragover', (event) => {
+            if (!isTextTransfer(event.dataTransfer)) {
+                return;
+            }
+
+            event.preventDefault();
+            event.dataTransfer.dropEffect = activeEditorDrag ? 'move' : 'copy';
+        });
+        editor.addEventListener('drop', (event) => {
+            const text = getPlainTextFromTransfer(event.dataTransfer);
+            if (text === null) {
+                return;
+            }
+
+            event.preventDefault();
+            const dropRange = getCaretRangeAtPoint(editor, event.clientX, event.clientY);
+            editor.focus();
+            const selection = window.getSelection();
+            if (dropRange && selection) {
+                selection.removeAllRanges();
+                selection.addRange(dropRange);
+            } else {
+                restoreEditorSelection(editor);
+            }
+
+            const draggedSelection = activeEditorDrag;
+            activeEditorDrag = null;
+            const shouldMove = draggedSelection
+                && draggedSelection.range
+                && dropRange
+                && event.dataTransfer?.dropEffect !== 'copy';
+            if (shouldMove) {
+                if (draggedSelection.editor === editor
+                    && draggedSelection.range.compareBoundaryPoints(Range.START_TO_START, dropRange) <= 0
+                    && draggedSelection.range.compareBoundaryPoints(Range.END_TO_START, dropRange) >= 0) {
+                    return;
+                }
+
+                draggedSelection.range.deleteContents();
+                if (draggedSelection.editor !== editor) {
+                    syncOrderedListMarkers(draggedSelection.editor);
+                    updateHiddenSection(draggedSelection.editor);
+                    updatePreview();
+                }
+
+                if (selection) {
+                    selection.removeAllRanges();
+                    selection.addRange(dropRange);
+                }
+            }
+
+            if (text !== '') {
+                document.execCommand('insertText', false, text);
+            }
         });
     });
 
@@ -2210,19 +2402,6 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                     ? listItem.parentElement
                     : null;
             };
-            const currentListDepth = (list) => {
-                let depth = 0;
-                for (let ancestor = list.parentElement; ancestor && ancestor !== activeEditor; ancestor = ancestor.parentElement) {
-                    if (ancestor instanceof HTMLOListElement || ancestor instanceof HTMLUListElement) {
-                        depth += 1;
-                    }
-                }
-                return depth;
-            };
-            const listContext = (list) => ({
-                parentItem: list.parentElement?.closest('li') ?? null,
-                boundary: list.closest('td, th, blockquote'),
-            });
             let currentList = selectedOrderedList();
             if (!currentList) {
                 document.execCommand('insertOrderedList', false);
@@ -2236,18 +2415,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
             const lists = [...activeEditor.querySelectorAll('ol')];
             const currentIndex = lists.indexOf(currentList);
-            const context = listContext(currentList);
-            let previousList = null;
-            for (let index = currentIndex - 1; index >= 0; index -= 1) {
-                const candidate = lists[index];
-                const candidateContext = listContext(candidate);
-                if (currentListDepth(candidate) === currentListDepth(currentList)
-                    && candidateContext.parentItem === context.parentItem
-                    && candidateContext.boundary === context.boundary) {
-                    previousList = candidate;
-                    break;
-                }
-            }
+            const previousList = previousOrderedList(lists, currentIndex, activeEditor);
 
             if (previousList) {
                 let nextNumber = parseListNumber(previousList.getAttribute('start')) ?? 1;
