@@ -5004,7 +5004,7 @@ a.metric-card:hover {
     border-top: 0;
     border-radius: 0 0 0.65rem 0.65rem;
     background: #fff;
-    color: #35435d;
+    color: #000;
     font-family: "Times New Roman", serif;
     font-size: 11pt;
     line-height: 1.55;
@@ -6809,6 +6809,10 @@ html[data-theme="dark"] .template-paper-body p {
     color: #000;
 }
 
+html[data-theme="dark"] .template-rich-editor p {
+    color: #fff;
+}
+
 html[data-theme="dark"] .sidebar-settings-user,
 html[data-theme="dark"] .sidebar-settings-theme,
 html[data-theme="dark"] .sidebar-settings-logout,
@@ -7462,7 +7466,7 @@ html[data-theme="dark"] .template-field-required {
 html[data-theme="dark"] .template-rich-editor {
     border-color: #34435a;
     background: #101927;
-    color: #e7edf7;
+    color: #fff;
 }
 
 html[data-theme="dark"] .template-letterhead-canvas-wrap {
