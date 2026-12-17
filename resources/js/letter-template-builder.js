@@ -64,7 +64,7 @@ const isSafeLineHeight = (value) => {
     return points !== null && Number(points[1]) >= 6 && Number(points[1]) <= 100;
 };
 
-const safeEditorStyle = (style) => {
+const safeEditorStyle = (style, allowFontSize = false) => {
     const declarations = [];
     style.split(';').forEach((declaration) => {
         const separator = declaration.indexOf(':');
@@ -80,7 +80,7 @@ const safeEditorStyle = (style) => {
                 ? isSafeLineHeight(value)
                 : property === 'font-family'
                     ? editorFontFamilies.some((family) => family.toLowerCase() === value.replace(/^['"]|['"]$/g, ''))
-                : property === 'font-size'
+                : allowFontSize && property === 'font-size'
                     ? /^(?:[1-6]?\d(?:\.\d+)?)(?:pt|px|em|%)$/.test(value)
                     : ['width', 'max-width'].includes(property)
                         ? /^(?:100|[1-9]?\d)(?:\.\d+)?%$|^(?:[1-9]\d{0,2}|1[01]\d{2}|1200)px$|^auto$/.test(value)
@@ -96,11 +96,29 @@ const safeEditorStyle = (style) => {
     return declarations.join(';');
 };
 
-const sanitizeEditorHtml = (html) => {
+const stripInlineFontSizes = (root) => {
+    root.querySelectorAll('[style]').forEach((element) => {
+        if (!(element instanceof HTMLElement) || !element.style.fontSize) {
+            return;
+        }
+
+        element.style.removeProperty('font-size');
+        if ((element.getAttribute('style') ?? '').trim() === '') {
+            element.removeAttribute('style');
+        }
+    });
+};
+
+const sanitizeEditorHtml = (html, options = {}) => {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const sectionWrapper = options.preserveSectionFontSize === true
+        && parsed.body.children.length === 1
+        && parsed.body.firstElementChild instanceof HTMLDivElement
+        ? parsed.body.firstElementChild
+        : null;
     let imageCount = 0;
 
-    const copyNode = (node, insideLayoutTable = false) => {
+    const copyNode = (node, insideLayoutTable = false, allowFontSize = false) => {
         if (node.nodeType === Node.TEXT_NODE) {
             return document.createTextNode(node.textContent ?? '');
         }
@@ -120,7 +138,7 @@ const sanitizeEditorHtml = (html) => {
         const isLayoutTable = tableClass !== undefined && tableClass !== null;
         const preserveLayoutTable = insideLayoutTable || isLayoutTable;
         const children = [...node.childNodes]
-            .map((child) => copyNode(child, preserveLayoutTable))
+            .map((child) => copyNode(child, preserveLayoutTable, false))
             .filter((child) => child !== null);
 
         if (!allowedEditorTags.has(tag)) {
@@ -181,7 +199,7 @@ const sanitizeEditorHtml = (html) => {
             }
         }
 
-        const style = safeEditorStyle(node.getAttribute('style') ?? '');
+        const style = safeEditorStyle(node.getAttribute('style') ?? '', allowFontSize);
         if (style) {
             element.setAttribute('style', style);
         }
@@ -211,7 +229,7 @@ const sanitizeEditorHtml = (html) => {
 
     const container = document.createElement('div');
     [...parsed.body.childNodes]
-        .map(copyNode)
+        .map((child) => copyNode(child, false, sectionWrapper !== null && child === sectionWrapper))
         .filter((child) => child !== null)
         .forEach((child) => container.append(child));
 
@@ -1785,7 +1803,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
     editors.forEach((editor) => {
         const controls = getSectionControls(editor);
         if (controls.source instanceof HTMLTextAreaElement) {
-            const savedHtml = sanitizeEditorHtml(controls.source.value);
+            const savedHtml = sanitizeEditorHtml(controls.source.value, { preserveSectionFontSize: true });
             const parsed = new DOMParser().parseFromString(savedHtml, 'text/html');
             const wrapper = parsed.body.childNodes.length === 1
                 ? parsed.body.firstElementChild
@@ -1810,6 +1828,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 editor.innerHTML = savedHtml;
             }
             syncOrderedListMarkers(editor);
+            stripInlineFontSizes(editor);
             applySectionTypography(editor);
             updateHiddenSection(editor);
         }
@@ -2743,6 +2762,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             }
 
             applySectionTypography(editor);
+            stripInlineFontSizes(editor);
             updateHiddenSection(editor);
             updatePreview();
         });

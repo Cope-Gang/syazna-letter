@@ -216,6 +216,7 @@ final class LetterTemplateContent
 
             $this->normalizeListNesting($container);
             $this->sanitizeChildren($container, $attribute);
+            $this->normalizeContentFontSizes($container);
             $this->normalizeListNesting($container);
             $this->promoteEmptyOrderedListContainers($container);
             $this->normalizeOrderedListStarts($container);
@@ -362,6 +363,52 @@ final class LetterTemplateContent
             },
             $html,
         ) ?? $html;
+    }
+
+    private function normalizeContentFontSizes(DOMElement $container): void
+    {
+        $stripFontSize = function (DOMElement $element, bool $preserveSelf) use (&$stripFontSize): void {
+            if (! $preserveSelf) {
+                $this->removeFontSizeStyle($element);
+            }
+            foreach (iterator_to_array($element->childNodes) as $child) {
+                if ($child instanceof DOMElement) {
+                    $stripFontSize($child, false);
+                }
+            }
+        };
+
+        foreach (iterator_to_array($container->childNodes) as $child) {
+            if (! $child instanceof DOMElement) {
+                continue;
+            }
+            $style = $child->getAttribute('style');
+            $preserveFontSize = strtolower($child->tagName) === 'div'
+                && preg_match('/(?:^|;)\s*font-family\s*:/i', $style) === 1
+                && preg_match('/(?:^|;)\s*font-size\s*:/i', $style) === 1;
+            $stripFontSize($child, $preserveFontSize);
+        }
+    }
+
+    private function removeFontSizeStyle(DOMElement $element): void
+    {
+        $style = $element->getAttribute('style');
+        if ($style === '' || preg_match('/(?:^|;)\s*font-size\s*:/i', $style) !== 1) {
+            return;
+        }
+
+        $declarations = [];
+        foreach (explode(';', $style) as $declaration) {
+            if (trim($declaration) === '' || preg_match('/^\s*font-size\s*:/i', $declaration) === 1) {
+                continue;
+            }
+            $declarations[] = trim($declaration);
+        }
+        if ($declarations === []) {
+            $element->removeAttribute('style');
+        } else {
+            $element->setAttribute('style', implode(';', $declarations));
+        }
     }
 
     private function normalizeListNesting(DOMNode $parent): void

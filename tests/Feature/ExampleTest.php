@@ -891,6 +891,24 @@ class ExampleTest extends TestCase
         $this->assertStringContainsString('style="text-align:right"', $sanitizedHtml);
     }
 
+    public function test_template_content_font_sizes_are_standardized_to_the_section_wrapper(): void
+    {
+        $html = '<div style="font-family:Times New Roman;font-size:11pt;line-height:17.05pt">'
+            .'<p><span style="font-size:14.6667px">Large text</span>'
+            .'<span style="font-size:9pt;text-align:center">Small text</span></p>'
+            .'<div style="font-size:8pt">Nested size</div></div>';
+
+        $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+
+        $this->assertStringContainsString('font-family:times new roman;font-size:11pt;line-height:17.05pt', $sanitizedHtml);
+        $this->assertStringNotContainsString('14.6667px', $sanitizedHtml);
+        $this->assertStringNotContainsString('font-size:9pt', $sanitizedHtml);
+        $this->assertStringNotContainsString('font-size:8pt', $sanitizedHtml);
+        $this->assertSame(1, substr_count($sanitizedHtml, 'font-size'));
+        $this->assertStringContainsString('<span>Large text</span>', $sanitizedHtml);
+        $this->assertStringContainsString('<span style="text-align:center">Small text</span>', $sanitizedHtml);
+    }
+
     public function test_indented_ordered_lists_are_nested_under_their_parent_item(): void
     {
         $content = app(LetterTemplateContent::class);
