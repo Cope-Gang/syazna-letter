@@ -5679,14 +5679,21 @@ a.metric-card:hover {
     color: #000;
 }
 
+.template-paper-body *,
+.template-paper-header *,
+.template-paper-footer * {
+    margin: 0;
+    padding: 0;
+}
+
 .template-paper p {
-    margin: 0 0 0.65rem;
+    margin: 0 0 1.31cqi;
 }
 
 .template-paper-body ul,
 .template-paper-body ol {
     max-width: 100%;
-    margin: 0 0 0.65rem;
+    margin: 0 0 1.31cqi;
     padding-left: 1.75em;
     list-style-position: outside;
 }
@@ -5700,7 +5707,7 @@ a.metric-card:hover {
 }
 
 .template-paper-body blockquote {
-    margin: 0 0 0.65rem 1.75em;
+    margin: 0 0 1.31cqi 1.75em;
 }
 
 .template-paper-body ul ul,
@@ -5710,19 +5717,36 @@ a.metric-card:hover {
     margin-bottom: 0;
 }
 
+.template-paper-body table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.template-paper-body th,
+.template-paper-body td {
+    padding: 0.756cqi;
+    border: 1px solid #cbd2df;
+}
+
 .template-paper-body .letter-template-table {
     width: 100%;
     max-width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
-    margin: 0 0 0.65rem;
+    margin: 0;
+}
+
+.template-paper-body .letter-template-table td {
+    padding: 0.504cqi;
+    border: 1px solid #cbd2df;
+    vertical-align: top;
 }
 
 .template-paper-body .letter-details-table {
     width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
-    margin: 0 0 0.65rem;
+    margin: 0;
 }
 
 .template-paper-body .letter-details-table th,
@@ -5741,7 +5765,7 @@ a.metric-card:hover {
     width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
-    margin: 0 0 0.65rem;
+    margin: 0;
 }
 
 .template-paper .letter-space-between td {
@@ -5760,7 +5784,7 @@ a.metric-card:hover {
 
 .template-paper-header p,
 .template-paper-footer p {
-    margin-bottom: 0.25rem;
+    margin-bottom: 0;
 }
 
 .letter-request-preview-paper {
@@ -5938,7 +5962,7 @@ a.metric-card:hover {
     max-width: 100%;
     max-height: 95cqi;
     object-fit: contain;
-    margin: 0.4rem 0;
+    margin: 0.807cqi 0;
 }
 
 .template-preview-note {
