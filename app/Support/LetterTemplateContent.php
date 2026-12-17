@@ -516,9 +516,17 @@ final class LetterTemplateContent
                 }
             }
 
-            $contextKey = $depth.':'.($parentItem === null ? 'root' : spl_object_id($parentItem))
-                .':'.($boundary === null ? 'root' : spl_object_id($boundary));
-            $previous = $contexts[$contextKey] ?? null;
+            $previousIndex = null;
+            foreach ($contexts as $contextIndex => $entry) {
+                if ($entry['depth'] === $depth
+                    && $entry['parentItem'] === $parentItem
+                    && $entry['boundary'] === $boundary) {
+                    $previousIndex = $contextIndex;
+
+                    break;
+                }
+            }
+            $previous = $previousIndex === null ? null : $contexts[$previousIndex];
             $startAttribute = $this->safeListNumber($list->getAttribute('start'));
             $itemCount = 0;
             foreach ($list->childNodes as $child) {
@@ -531,9 +539,11 @@ final class LetterTemplateContent
 
             if ($previous === null) {
                 $nextStart = 1;
+            } elseif ($nestedUnderParentItem) {
+                $nextStart = $previous['end'] + 1;
             } elseif ($startAttribute !== null && $startAttribute > 1) {
                 $nextStart = max($startAttribute, $previous['end'] + 1);
-            } elseif ($nestedUnderParentItem || ! $this->orderedListHasContentBetween($previous['list'], $list)) {
+            } elseif (! $this->orderedListHasContentBetween($previous['list'], $list)) {
                 $nextStart = $previous['end'] + 1;
             } else {
                 $nextStart = 1;
@@ -545,10 +555,18 @@ final class LetterTemplateContent
                 $list->removeAttribute('start');
             }
 
-            $contexts[$contextKey] = [
+            $nextEntry = [
+                'depth' => $depth,
+                'parentItem' => $parentItem,
+                'boundary' => $boundary,
                 'list' => $list,
                 'end' => $nextStart + $itemCount - 1,
             ];
+            if ($previousIndex === null) {
+                $contexts[] = $nextEntry;
+            } else {
+                $contexts[$previousIndex] = $nextEntry;
+            }
         }
     }
 

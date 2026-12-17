@@ -1155,9 +1155,11 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
             if (previous === null) {
                 nextStart = 1;
+            } else if (nestedUnderParentItem) {
+                nextStart = previous.end + 1;
             } else if (startAttribute !== null && startAttribute > 1) {
                 nextStart = Math.max(startAttribute, previous.end + 1);
-            } else if (nestedUnderParentItem || !orderedListHasContentBetween(previous.list, list)) {
+            } else if (!orderedListHasContentBetween(previous.list, list)) {
                 nextStart = previous.end + 1;
             } else {
                 nextStart = 1;

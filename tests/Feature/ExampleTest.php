@@ -963,6 +963,30 @@ class ExampleTest extends TestCase
         );
     }
 
+    public function test_stale_nested_list_starts_are_reset_for_each_section(): void
+    {
+        $html = '<ol><li>Cuti Umum<ol start="10"><li>Anda layak</li><li>Kedua</li></ol></li>'
+            .'<li>Cuti Istimewa<ol start="11"><li>Faedah</li>'
+            .'<li>Syarikat<ol start="12"><li>Kematian</li></ol></li>'
+            .'<li>Syarikat<ol start="13"><li>Perkahwinan</li></ol></li></ol></li></ol>';
+
+        $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+
+        $this->assertStringContainsString('<ol><li data-letter-list-number="1">Cuti Umum', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.1">Anda layak</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.2">Kedua</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2">Cuti Istimewa', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2.1">Faedah</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2.2">Syarikat', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2.2.1">Kematian</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2.3">Syarikat', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2.3.1">Perkahwinan</li>', $sanitizedHtml);
+        $this->assertStringNotContainsString('start="10"', $sanitizedHtml);
+        $this->assertStringNotContainsString('start="11"', $sanitizedHtml);
+        $this->assertStringNotContainsString('start="12"', $sanitizedHtml);
+        $this->assertStringNotContainsString('start="13"', $sanitizedHtml);
+    }
+
     public function test_nested_ordered_items_without_a_parent_heading_are_promoted(): void
     {
         $html = '<ol><li>Sixth heading<ol><li>Sixth detail</li></ol></li>'
