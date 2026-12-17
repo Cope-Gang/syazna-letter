@@ -217,6 +217,7 @@ final class LetterTemplateContent
             $this->normalizeListNesting($container);
             $this->sanitizeChildren($container, $attribute);
             $this->normalizeListNesting($container);
+            $this->normalizeOrderedListStarts($container);
             $this->syncListMarkers($container);
             if ($container->getElementsByTagName('img')->length > self::MAX_IMAGES_PER_SECTION) {
                 throw ValidationException::withMessages([
@@ -384,6 +385,85 @@ final class LetterTemplateContent
                 $previousListItem->appendChild($child);
             }
         }
+    }
+
+    private function normalizeOrderedListStarts(DOMElement $container): void
+    {
+        $contexts = [];
+        foreach (iterator_to_array($container->getElementsByTagName('ol')) as $list) {
+            if (! $list instanceof DOMElement) {
+                continue;
+            }
+
+            $parentItem = null;
+            $boundary = null;
+            $depth = 0;
+            for ($ancestor = $list->parentNode; $ancestor instanceof DOMElement && $ancestor !== $container; $ancestor = $ancestor->parentNode) {
+                $tag = strtolower($ancestor->tagName);
+                if ($parentItem === null && $tag === 'li') {
+                    $parentItem = $ancestor;
+                }
+                if ($boundary === null && \in_array($tag, ['td', 'th', 'blockquote'], true)) {
+                    $boundary = $ancestor;
+                }
+                if (\in_array($tag, ['ol', 'ul'], true)) {
+                    $depth++;
+                }
+            }
+
+            $contextKey = $depth.':'.($parentItem === null ? 'root' : spl_object_id($parentItem))
+                .':'.($boundary === null ? 'root' : spl_object_id($boundary));
+            $previous = $contexts[$contextKey] ?? null;
+            $startAttribute = $this->safeListNumber($list->getAttribute('start'));
+            $itemCount = 0;
+            foreach ($list->childNodes as $child) {
+                if ($child instanceof DOMElement && strtolower($child->tagName) === 'li') {
+                    $itemCount++;
+                }
+            }
+            $nestedUnderParentItem = $list->parentNode instanceof DOMElement
+                && strtolower($list->parentNode->tagName) === 'li';
+
+            if ($previous === null) {
+                $nextStart = 1;
+            } elseif ($startAttribute !== null && $startAttribute > 1) {
+                $nextStart = max($startAttribute, $previous['end'] + 1);
+            } elseif ($nestedUnderParentItem || ! $this->orderedListHasContentBetween($previous['list'], $list)) {
+                $nextStart = $previous['end'] + 1;
+            } else {
+                $nextStart = 1;
+            }
+
+            if ($nextStart > 1) {
+                $list->setAttribute('start', (string) $nextStart);
+            } else {
+                $list->removeAttribute('start');
+            }
+
+            $contexts[$contextKey] = [
+                'list' => $list,
+                'end' => $nextStart + $itemCount - 1,
+            ];
+        }
+    }
+
+    private function orderedListHasContentBetween(DOMElement $previousList, DOMElement $currentList): bool
+    {
+        if ($previousList->parentNode !== $currentList->parentNode) {
+            return true;
+        }
+
+        for ($node = $previousList->nextSibling; $node !== null && $node !== $currentList; $node = $node->nextSibling) {
+            if ($node instanceof \DOMText) {
+                if (trim($node->textContent ?? '') !== '') {
+                    return true;
+                }
+            } elseif ($node instanceof DOMElement && $this->hasMeaningfulListItemContent($node)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

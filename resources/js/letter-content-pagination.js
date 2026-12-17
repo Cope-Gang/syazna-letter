@@ -140,6 +140,130 @@ export const paginateContentNodes = (sourceNodes, startPage, createNextPage) => 
         return activePage;
     };
 
+    const cloneList = (sourceList, itemIndex) => {
+        const list = sourceList.cloneNode(false);
+        if (list instanceof HTMLOListElement && itemIndex > 0) {
+            const firstNumber = Number.parseInt(sourceList.getAttribute('start') ?? '1', 10);
+            list.setAttribute('start', String((Number.isInteger(firstNumber) ? firstNumber : 1) + itemIndex));
+        }
+
+        return list;
+    };
+
+    const listOverflows = () => currentPage.body.scrollHeight > currentPage.body.clientHeight + 1;
+
+    const pageHasContent = () => {
+        if ((currentPage.body.textContent ?? '').trim() !== '') {
+            return true;
+        }
+
+        return currentPage.body.querySelector('img, table, hr') !== null;
+    };
+
+    const paginateItemContent = (sourceItem, itemIndex, initialList, createList) => {
+        let currentList = initialList;
+        let fragment = sourceItem.cloneNode(false);
+        currentList.append(fragment);
+        let fragmentHasContent = false;
+
+        const startContinuationFragment = () => {
+            const continuesItem = fragmentHasContent;
+            if (!continuesItem) {
+                fragment.remove();
+            }
+            currentList = createList(true, itemIndex);
+            fragment = sourceItem.cloneNode(false);
+            if (continuesItem) {
+                fragment.setAttribute('data-letter-list-continuation', 'true');
+            }
+            currentList.append(fragment);
+            fragmentHasContent = false;
+        };
+
+        const appendNode = (sourceNode) => {
+            if (sourceNode instanceof HTMLOListElement || sourceNode instanceof HTMLUListElement) {
+                paginateListItems(sourceNode, (isContinuation, nestedItemIndex) => {
+                    if (isContinuation) {
+                        startContinuationFragment();
+                    }
+                    const nestedList = cloneList(sourceNode, nestedItemIndex);
+                    fragment.append(nestedList);
+                    fragmentHasContent = true;
+
+                    return nestedList;
+                });
+
+                return;
+            }
+
+            const node = sourceNode.cloneNode(true);
+            fragment.append(node);
+            if (!listOverflows()) {
+                fragmentHasContent = true;
+
+                return;
+            }
+
+            node.remove();
+            if (fragmentHasContent || pageHasContent()) {
+                startContinuationFragment();
+                fragment.append(node);
+                if (!listOverflows()) {
+                    fragmentHasContent = true;
+
+                    return;
+                }
+                node.remove();
+            }
+
+            fragment.append(node);
+            fragmentHasContent = true;
+        };
+
+        [...sourceItem.childNodes].forEach((sourceNode) => {
+            if (sourceNode.nodeType === Node.TEXT_NODE && !(sourceNode.textContent ?? '').trim()) {
+                return;
+            }
+
+            appendNode(sourceNode);
+        });
+
+        return currentList;
+    };
+
+    const paginateListItems = (sourceList, createList) => {
+        const items = [...sourceList.children].filter((child) => child instanceof HTMLLIElement);
+        if (items.length === 0) {
+            return;
+        }
+
+        const createdLists = [];
+        const mountList = (isContinuation, itemIndex) => {
+            const created = createList(isContinuation, itemIndex);
+            createdLists.push(created);
+
+            return created;
+        };
+
+        let list = mountList(false, 0);
+        items.forEach((sourceItem, itemIndex) => {
+            const item = sourceItem.cloneNode(true);
+            list.append(item);
+            if (!listOverflows()) {
+                return;
+            }
+
+            item.remove();
+            list = paginateItemContent(sourceItem, itemIndex, list, mountList);
+        });
+
+        createdLists.forEach((created) => {
+            if (![...created.children].some((child) => child instanceof HTMLLIElement)) {
+                created.remove();
+            }
+        });
+    };
+
     const paginateList = (sourceList, wrappers) => {
         const directChildren = [...sourceList.children];
         const hasUnsupportedChild = directChildren.some((child) => (
@@ -171,69 +295,19 @@ export const paginateContentNodes = (sourceNodes, startPage, createNextPage) => 
             return paginateList(normalizedList, wrappers);
         }
 
-        const items = directChildren.filter((child) => child instanceof HTMLLIElement);
-        if (items.length === 0) {
+        if (directChildren.length === 0) {
             return null;
         }
 
-        let list = null;
-        let listMount = null;
-        let itemCount = 0;
-
-        const createList = (itemIndex) => {
-            list = sourceList.cloneNode(false);
-            if (list instanceof HTMLOListElement && itemIndex > 0) {
-                const firstNumber = Number.parseInt(sourceList.getAttribute('start') ?? '1', 10);
-                list.setAttribute('start', String((Number.isInteger(firstNumber) ? firstNumber : 1) + itemIndex));
-            }
-            listMount = wrapNode(list, wrappers);
-            currentPage.body.append(listMount);
-            itemCount = 0;
-        };
-
-        items.forEach((sourceItem, itemIndex) => {
-            if (!list) {
-                createList(itemIndex);
-            }
-
-            const item = sourceItem.cloneNode(true);
-            list.append(item);
-            if (currentPage.body.scrollHeight <= currentPage.body.clientHeight + 1) {
-                itemCount += 1;
-                return;
-            }
-
-            item.remove();
-            const hasPriorContent = [...currentPage.body.childNodes].some((child) => child !== listMount);
-            if (itemCount > 0 || hasPriorContent) {
-                if (itemCount === 0) {
-                    listMount.remove();
-                }
+        paginateListItems(sourceList, (isContinuation, itemIndex) => {
+            if (isContinuation) {
                 currentPage = createNextPage();
-                createList(itemIndex);
-                list.append(item);
-            } else {
-                list.append(item);
             }
+            const list = cloneList(sourceList, itemIndex);
+            const listMount = wrapNode(list, wrappers);
+            currentPage.body.append(listMount);
 
-            if (currentPage.body.scrollHeight > currentPage.body.clientHeight + 1) {
-                item.remove();
-                if (itemCount === 0) {
-                    listMount.remove();
-                }
-
-                if ((sourceItem.textContent ?? '').length > 0) {
-                    currentPage = paginateTextNode(sourceItem, currentPage, [...wrappers, sourceList]);
-                } else {
-                    currentPage.body.append(wrapNode(item, [...wrappers, sourceList]));
-                }
-                list = null;
-                listMount = null;
-                itemCount = 0;
-                return;
-            }
-
-            itemCount += 1;
+            return list;
         });
 
         return currentPage;

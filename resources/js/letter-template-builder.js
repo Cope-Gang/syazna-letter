@@ -1052,31 +1052,89 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         return null;
     };
 
-    const syncOrderedListMarkers = (editor) => {
-        normalizeListNesting(editor);
+    const hasMeaningfulContent = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            return Boolean(node.textContent?.trim());
+        }
+        if (!(node instanceof Element)
+            || ['ol', 'ul', 'br'].includes(node.tagName.toLowerCase())) {
+            return false;
+        }
+        if (['img', 'hr', 'table'].includes(node.tagName.toLowerCase())) {
+            return true;
+        }
 
-        const orderedLists = [...editor.querySelectorAll('ol')];
-        orderedLists.forEach((list, index) => {
-            const start = parseListNumber(list.getAttribute('start'));
-            if (start !== null && start > 1 && !previousOrderedList(orderedLists, index, editor)) {
-                list.removeAttribute('start');
-            }
-        });
+        return [...node.childNodes].some(hasMeaningfulContent);
+    };
 
-        const hasMeaningfulContent = (node) => {
+    const orderedListItems = (list) => [...list.children]
+        .filter((child) => child instanceof HTMLLIElement);
+
+    const orderedListHasContentBetween = (previousList, currentList) => {
+        if (previousList.parentElement !== currentList.parentElement) {
+            return true;
+        }
+
+        for (let node = previousList.nextSibling; node && node !== currentList; node = node.nextSibling) {
             if (node.nodeType === Node.TEXT_NODE) {
-                return Boolean(node.textContent?.trim());
-            }
-            if (!(node instanceof Element)
-                || ['ol', 'ul', 'br'].includes(node.tagName.toLowerCase())) {
-                return false;
-            }
-            if (['img', 'hr', 'table'].includes(node.tagName.toLowerCase())) {
+                if (node.textContent?.trim()) {
+                    return true;
+                }
+            } else if (node instanceof Element && hasMeaningfulContent(node)) {
                 return true;
             }
+        }
 
-            return [...node.childNodes].some(hasMeaningfulContent);
-        };
+        return false;
+    };
+
+    const normalizeOrderedListStarts = (editor) => {
+        const contexts = [];
+        [...editor.querySelectorAll('ol')].forEach((list) => {
+            const context = {
+                parentItem: list.parentElement?.closest('li') ?? null,
+                boundary: list.closest('td, th, blockquote'),
+                depth: orderedListDepth(list, editor),
+            };
+            const previous = contexts.find((entry) => (
+                entry.parentItem === context.parentItem
+                && entry.boundary === context.boundary
+                && entry.depth === context.depth
+            )) ?? null;
+            const startAttribute = parseListNumber(list.getAttribute('start'));
+            const itemCount = orderedListItems(list).length;
+            const nestedUnderParentItem = list.parentElement instanceof HTMLLIElement;
+            let nextStart;
+
+            if (previous === null) {
+                nextStart = 1;
+            } else if (startAttribute !== null && startAttribute > 1) {
+                nextStart = Math.max(startAttribute, previous.end + 1);
+            } else if (nestedUnderParentItem || !orderedListHasContentBetween(previous.list, list)) {
+                nextStart = previous.end + 1;
+            } else {
+                nextStart = 1;
+            }
+
+            if (nextStart > 1) {
+                list.setAttribute('start', String(nextStart));
+            } else {
+                list.removeAttribute('start');
+            }
+
+            const nextEntry = { ...context, list, end: nextStart + itemCount - 1 };
+            if (previous === null) {
+                contexts.push(nextEntry);
+            } else {
+                Object.assign(previous, nextEntry);
+            }
+        });
+    };
+
+    const syncOrderedListMarkers = (editor) => {
+        normalizeListNesting(editor);
+        normalizeOrderedListStarts(editor);
+
         const syncListNumbers = (node, parentNumbers = []) => {
             if (node instanceof HTMLOListElement || node instanceof HTMLUListElement) {
                 const isOrdered = node instanceof HTMLOListElement;

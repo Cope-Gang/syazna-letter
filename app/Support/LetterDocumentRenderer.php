@@ -239,7 +239,7 @@ final class LetterDocumentRenderer
             .'.letter-pdf-body .letter-pdf-list-marker-underline { text-decoration: underline; }'
             .'.letter-pdf-body blockquote { margin: 0 0 7.8pt 18pt; }'
             .'.letter-pdf-body ul ul, .letter-pdf-body ul ol, .letter-pdf-body ol ul, .letter-pdf-body ol ol { margin-bottom: 0; }'
-            .'.letter-pdf-body li { margin: 0; padding: 0; page-break-inside: avoid; }'
+            .'.letter-pdf-body li { margin: 0; padding: 0; }'
             .'.letter-pdf-body img { display: block; margin: 4.8pt 0; }'
             .'table { border-collapse: collapse; width: 100%; }'
             .'th, td { border: 1px solid #cbd2df; padding: 6px; }'

@@ -8,7 +8,7 @@ use Tests\TestCase;
 
 class LetterPaginationTest extends TestCase
 {
-    public function test_nested_ordered_list_markers_keep_their_start_and_hierarchy(): void
+    public function test_nested_ordered_list_markers_keep_their_hierarchy(): void
     {
         $html = app(LetterTemplateContent::class)->sanitizeHtml(
             '<ol start="12"><li>Primary item<ol start="4"><li>Nested item<ol><li>Deepest item</li></ol></li>'
@@ -16,10 +16,11 @@ class LetterPaginationTest extends TestCase
             .'<li>Next primary item</li></ol>',
         );
 
-        $this->assertStringContainsString('data-letter-list-number="12.4"', $html);
-        $this->assertStringContainsString('data-letter-list-number="12.4.1"', $html);
-        $this->assertStringContainsString('data-letter-list-number="12.5"', $html);
-        $this->assertStringContainsString('data-letter-list-number="13"', $html);
+        $this->assertStringContainsString('data-letter-list-number="1"', $html);
+        $this->assertStringContainsString('data-letter-list-number="1.1"', $html);
+        $this->assertStringContainsString('data-letter-list-number="1.1.1"', $html);
+        $this->assertStringContainsString('data-letter-list-number="1.2"', $html);
+        $this->assertStringContainsString('data-letter-list-number="2"', $html);
     }
 
     public function test_mixed_content_letter_renders_to_approximately_seven_pages(): void

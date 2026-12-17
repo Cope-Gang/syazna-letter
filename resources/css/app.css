@@ -5848,6 +5848,11 @@ a.metric-card:hover {
     content: none;
 }
 
+.template-paper-body ul li[data-letter-list-continuation="true"],
+.letter-request-preview-paper .letter-request-preview-body ul li[data-letter-list-continuation="true"] {
+    list-style: none;
+}
+
 .template-rich-editor ol li[data-letter-marker-bold="true"]::before,
 .template-paper-body ol li[data-letter-marker-bold="true"]::before,
 .letter-request-preview-paper .letter-request-preview-body ol li[data-letter-marker-bold="true"]::before {

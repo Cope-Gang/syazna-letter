@@ -933,19 +933,46 @@ class ExampleTest extends TestCase
 
         $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
 
-        $this->assertStringContainsString('<ol start="4"><li data-letter-list-number="4">Parent', $sanitizedHtml);
-        $this->assertStringContainsString('<li data-letter-list-number="4.1">Child</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<ol><li data-letter-list-number="1">Parent', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.1">Child</li>', $sanitizedHtml);
         $this->assertStringContainsString(
-            '<li data-letter-list-number="4.2" data-letter-list-container="true"><ol>',
+            '<li data-letter-list-number="1.2" data-letter-list-container="true"><ol>',
             $sanitizedHtml,
         );
-        $this->assertStringContainsString('<li data-letter-list-number="4.2.1">Grandchild</li>', $sanitizedHtml);
-        $this->assertStringContainsString('<li data-letter-list-number="4.2.2">Next grandchild</li>', $sanitizedHtml);
-        $this->assertStringContainsString('<li data-letter-list-number="4.3">Next child</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.2.1">Grandchild</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.2.2">Next grandchild</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.3">Next child</li>', $sanitizedHtml);
         $this->assertStringContainsString(
             '<ol start="9"><li data-letter-list-number="9">Continued item</li></ol>',
             $sanitizedHtml,
         );
+    }
+
+    public function test_ordered_list_numbers_continue_across_sibling_lists_and_never_repeat(): void
+    {
+        $html = '<ol><li>Section<ol><li>First</li></ol><ol><li>Second</li></ol></li><li>Next section</li></ol>'
+            .'<p>Interlude</p><ol start="2"><li>Must continue after the previous list</li></ol>';
+
+        $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+
+        $this->assertStringContainsString('<li data-letter-list-number="1.1">First</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<ol start="2"><li data-letter-list-number="1.2">Second</li></ol>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2">Next section</li>', $sanitizedHtml);
+        $this->assertStringContainsString(
+            '<ol start="3"><li data-letter-list-number="3">Must continue after the previous list</li></ol>',
+            $sanitizedHtml,
+        );
+    }
+
+    public function test_ordered_list_ignores_orphan_starts_without_a_prior_list(): void
+    {
+        $html = '<ol start="2"><li>First list<ol start="2"><li>First nested</li></ol></li></ol>';
+
+        $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+
+        $this->assertStringNotContainsString('start="2"', $sanitizedHtml);
+        $this->assertStringContainsString('<ol><li data-letter-list-number="1">First list', $sanitizedHtml);
+        $this->assertStringContainsString('<ol><li data-letter-list-number="1.1">First nested</li></ol>', $sanitizedHtml);
     }
 
     public function test_docx_ordered_lists_use_hierarchical_decimal_numbering(): void
