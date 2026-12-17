@@ -4747,7 +4747,7 @@ a.metric-card:hover {
 }
 
 .template-editor-card {
-    overflow: hidden;
+    overflow: clip;
 }
 
 .template-builder-tabs {
@@ -4817,6 +4817,9 @@ a.metric-card:hover {
 }
 
 .template-editor-toolbar {
+    position: sticky;
+    z-index: 4;
+    top: calc(4.7rem + 0.5rem);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -5673,6 +5676,7 @@ a.metric-card:hover {
     left: 9.5%;
     min-height: 0;
     overflow: hidden;
+    color: #000;
 }
 
 .template-paper p {
@@ -6270,6 +6274,12 @@ html[data-theme="dark"] .template-save-progress::-webkit-progress-bar {
 }
 
 @media (max-width: 760px) {
+    .template-editor-toolbar {
+        top: calc(3.7rem + 0.5rem);
+    }
+}
+
+@media (max-width: 760px) {
     .template-field-list-heading {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
         grid-template-areas:
@@ -6793,6 +6803,10 @@ html[data-theme="dark"] .dashboard-page .sidebar-settings-row,
 html[data-theme="dark"] .dashboard-page .sidebar-settings-theme,
 html[data-theme="dark"] .dashboard-page .sidebar-settings-link {
     color: #aab7ca;
+}
+
+html[data-theme="dark"] .template-paper-body p {
+    color: #000;
 }
 
 html[data-theme="dark"] .sidebar-settings-user,

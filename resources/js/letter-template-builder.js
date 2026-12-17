@@ -542,7 +542,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         }
     };
 
-    const createPaperPage = (headerHtml, footerHtml, pageNumber) => {
+    const createPaperPage = (headerHtml, footerHtml, pageNumber, pagesContainer) => {
         const page = paperPageTemplate.cloneNode(true);
         const header = page.querySelector('[data-template-paper-section="header"]');
         const body = page.querySelector('[data-template-paper-section="body"]');
@@ -560,7 +560,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         header.innerHTML = headerHtml;
         body.replaceChildren();
         footer.innerHTML = footerHtml;
-        paperPages.append(page);
+        pagesContainer.append(page);
 
         return { page, body };
     };
@@ -607,14 +607,50 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     };
 
+    const paperWrap = paperPages.closest('.template-paper-wrap');
     let previewRenderVersion = 0;
+    let activePreviewStagingPages = null;
 
     const renderPaginatedPreview = async (headerHtml, bodyHtml, footerHtml) => {
         const renderVersion = ++previewRenderVersion;
-        paperPages.replaceChildren();
+        activePreviewStagingPages?.remove();
+
+        if (!(paperWrap instanceof HTMLElement)) {
+            console.error('Template preview is missing its scroll container.');
+            return;
+        }
+
+        const stagingPages = paperPages.cloneNode(false);
+        stagingPages.removeAttribute('data-template-paper-pages');
+        stagingPages.setAttribute('aria-hidden', 'true');
+        stagingPages.style.position = 'absolute';
+        stagingPages.style.top = `${paperPages.offsetTop}px`;
+        stagingPages.style.left = `${paperPages.offsetLeft}px`;
+        stagingPages.style.width = `${paperPages.getBoundingClientRect().width}px`;
+        stagingPages.style.height = `${paperPages.getBoundingClientRect().height}px`;
+        stagingPages.style.maxWidth = 'none';
+        stagingPages.style.margin = '0';
+        stagingPages.style.alignContent = 'start';
+        stagingPages.style.overflow = 'clip';
+        stagingPages.style.visibility = 'hidden';
+        stagingPages.style.pointerEvents = 'none';
+        paperWrap.append(stagingPages);
+        activePreviewStagingPages = stagingPages;
+
+        const finishPreviewRender = () => {
+            if (renderVersion !== previewRenderVersion) {
+                return;
+            }
+            stagingPages.remove();
+            activePreviewStagingPages = null;
+            previewSkeleton.hidden = true;
+            paperWrap.removeAttribute('aria-busy');
+        };
+
         let pageNumber = 1;
-        let currentPage = createPaperPage(headerHtml, footerHtml, pageNumber);
+        let currentPage = createPaperPage(headerHtml, footerHtml, pageNumber, stagingPages);
         if (!currentPage) {
+            finishPreviewRender();
             return;
         }
 
@@ -637,6 +673,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             if (renderVersion === previewRenderVersion) {
                 console.error('Template preview artwork could not be decoded.', error);
                 setFeedback(letterText('The image could not be read.'), true);
+                finishPreviewRender();
             }
 
             return;
@@ -648,7 +685,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
         const createNextPage = () => {
             pageNumber += 1;
-            const nextPage = createPaperPage(headerHtml, footerHtml, pageNumber) ?? currentPage;
+            const nextPage = createPaperPage(headerHtml, footerHtml, pageNumber, stagingPages) ?? currentPage;
             if (nextPage !== currentPage) {
                 const nextHeader = nextPage.page.querySelector('[data-template-paper-section="header"]');
                 const nextFooter = nextPage.page.querySelector('[data-template-paper-section="footer"]');
@@ -673,7 +710,18 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         scalePreviewTypography(parsedBody.body, previewScale);
         currentPage = paginateContentNodes(parsedBody.body.childNodes, currentPage, createNextPage);
 
+        if (renderVersion !== previewRenderVersion) {
+            return;
+        }
+
+        const scrollTop = paperWrap.scrollTop;
+        paperPages.replaceChildren(...Array.from(stagingPages.children));
         pageCount.textContent = letterText(pageNumber === 1 ? ':count A4 page' : ':count A4 pages', { count: pageNumber });
+        stagingPages.remove();
+        activePreviewStagingPages = null;
+        paperWrap.scrollTop = scrollTop;
+        paperWrap.removeAttribute('aria-busy');
+        previewSkeleton.hidden = true;
     };
 
     const updatePreview = () => {
@@ -695,8 +743,6 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             renderSection('body'),
             renderSection('footer'),
         );
-        previewSkeleton.hidden = true;
-        paperPages.closest('.template-paper-wrap')?.removeAttribute('aria-busy');
     };
 
     let previousPreviewWidth = 0;
@@ -1066,6 +1112,139 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         });
     };
 
+    const getBlockToStartListAfter = (editor) => {
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || !selection.isCollapsed) {
+            return null;
+        }
+
+        const range = selection.getRangeAt(0);
+        if (!editor.contains(range.startContainer)) {
+            return null;
+        }
+
+        const anchor = range.startContainer instanceof Element
+            ? range.startContainer
+            : range.startContainer.parentElement;
+        const block = anchor?.closest('p, div, h1, h2, h3, h4, h5, h6, blockquote, pre');
+        if (!(block instanceof HTMLElement)
+            || block === editor
+            || !editor.contains(block)
+            || block.closest('li')) {
+            return null;
+        }
+
+        const beforeCaret = document.createRange();
+        beforeCaret.selectNodeContents(block);
+        beforeCaret.setEnd(range.startContainer, range.startOffset);
+        if (!beforeCaret.toString().trim()) {
+            return null;
+        }
+
+        const afterCaret = document.createRange();
+        afterCaret.selectNodeContents(block);
+        afterCaret.setStart(range.startContainer, range.startOffset);
+        return afterCaret.toString().trim() ? null : block;
+    };
+
+    const handleEmptyListItemEnter = (editor, event) => {
+        if (event.key !== 'Enter' || event.shiftKey || event.isComposing) {
+            return false;
+        }
+
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || !selection.isCollapsed) {
+            return false;
+        }
+
+        const range = selection.getRangeAt(0);
+        const anchor = range.startContainer instanceof Element
+            ? range.startContainer
+            : range.startContainer.parentElement;
+        const listItem = anchor?.closest('li');
+        const list = listItem?.parentElement;
+        if (!(listItem instanceof HTMLLIElement)
+            || !editor.contains(listItem)
+            || !(list instanceof HTMLOListElement || list instanceof HTMLUListElement)
+            || listItem.textContent?.trim()
+            || listItem.querySelector('img, table, hr, ol, ul')) {
+            return false;
+        }
+
+        const nestedParentItem = list.parentElement instanceof HTMLLIElement
+            ? list.parentElement
+            : null;
+        const outerList = nestedParentItem?.parentElement;
+        if (nestedParentItem
+            && !(outerList instanceof HTMLOListElement || outerList instanceof HTMLUListElement)) {
+            return false;
+        }
+
+        const parent = nestedParentItem ? null : list.parentElement;
+        const listItems = nestedParentItem
+            ? []
+            : [...list.children].filter((child) => child instanceof HTMLLIElement);
+        const listItemIndex = listItems.indexOf(listItem);
+        if (!nestedParentItem && (!parent || listItemIndex < 0)) {
+            return false;
+        }
+
+        event.preventDefault();
+        let caretTarget;
+        if (nestedParentItem) {
+            const siblingItem = document.createElement('li');
+            siblingItem.append(document.createElement('br'));
+            outerList.insertBefore(siblingItem, nestedParentItem.nextSibling);
+            listItem.remove();
+            if (![...list.children].some((child) => child instanceof HTMLLIElement)) {
+                list.remove();
+            }
+            caretTarget = siblingItem;
+        } else {
+            const hasPreviousItems = listItemIndex > 0;
+            const hasFollowingItems = listItemIndex < listItems.length - 1;
+            const followingList = hasFollowingItems ? list.cloneNode(false) : null;
+            const referenceNode = list.nextSibling;
+            if (followingList) {
+                let followingNode = listItem.nextSibling;
+                while (followingNode) {
+                    const nextNode = followingNode.nextSibling;
+                    followingList.append(followingNode);
+                    followingNode = nextNode;
+                }
+                if (followingList instanceof HTMLOListElement) {
+                    const nextNumber = (parseListNumber(list.getAttribute('start')) ?? 1) + listItemIndex + 1;
+                    if (parseListNumber(String(nextNumber)) !== null) {
+                        followingList.setAttribute('start', String(nextNumber));
+                    }
+                }
+            }
+
+            listItem.remove();
+            if (!hasPreviousItems) {
+                list.remove();
+            }
+
+            const paragraph = document.createElement('p');
+            paragraph.append(document.createElement('br'));
+            parent.insertBefore(paragraph, hasPreviousItems ? list.nextSibling : referenceNode);
+            if (followingList) {
+                parent.insertBefore(followingList, referenceNode);
+            }
+            caretTarget = paragraph;
+        }
+
+        range.selectNodeContents(caretTarget);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        syncOrderedListMarkers(editor);
+        saveEditorSelection(editor);
+        updateHiddenSection(editor);
+        updatePreview();
+        return true;
+    };
+
     const textAlignmentBlockSelector = 'p, div, li, h1, h2, h3, h4, blockquote, pre, th, td';
     const nearestTextAlignmentBlock = (editor, node) => {
         if (!(node instanceof Node)) {
@@ -1380,6 +1559,9 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             if (removeImage instanceof HTMLButtonElement) {
                 removeImage.disabled = true;
             }
+        });
+        editor.addEventListener('keydown', (event) => {
+            handleEmptyListItemEnter(editor, event);
         });
         editor.addEventListener('blur', (event) => {
             if (event.relatedTarget instanceof Node
@@ -1978,7 +2160,26 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 return;
             }
             restoreEditorSelection(activeEditor);
-            document.execCommand(button.dataset.templateFormat, false);
+            const format = button.dataset.templateFormat;
+            const blockToStartListAfter = ['insertUnorderedList', 'insertOrderedList'].includes(format)
+                ? getBlockToStartListAfter(activeEditor)
+                : null;
+            if (blockToStartListAfter) {
+                const list = document.createElement(format === 'insertOrderedList' ? 'ol' : 'ul');
+                const listItem = document.createElement('li');
+                listItem.append(document.createElement('br'));
+                list.append(listItem);
+                blockToStartListAfter.after(list);
+
+                const range = document.createRange();
+                range.selectNodeContents(listItem);
+                range.collapse(true);
+                const selection = window.getSelection();
+                selection?.removeAllRanges();
+                selection?.addRange(range);
+            } else {
+                document.execCommand(format, false);
+            }
             syncOrderedListMarkers(activeEditor);
             saveEditorSelection(activeEditor);
             updateHiddenSection(activeEditor);
