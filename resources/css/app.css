@@ -5807,7 +5807,7 @@ a.metric-card:hover {
 .letter-request-preview-paper .letter-request-preview-body ol {
     max-width: 100%;
     margin: 0 0 1.31cqi;
-    padding-left: 4.2cqi;
+    padding-left: 1.75em;
     list-style-position: outside;
 }
 
@@ -5872,7 +5872,7 @@ a.metric-card:hover {
 }
 
 .letter-request-preview-paper .letter-request-preview-body blockquote {
-    margin: 0 0 1.31cqi 4.2cqi;
+    margin: 0 0 1.31cqi 1.75em;
 }
 
 .letter-request-preview-paper .letter-request-preview-body ul ul,

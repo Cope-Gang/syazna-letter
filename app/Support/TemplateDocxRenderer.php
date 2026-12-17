@@ -32,6 +32,8 @@ final class TemplateDocxRenderer
         'times new roman', 'arial', 'calibri', 'georgia', 'courier new', 'verdana',
     ];
 
+    private float $bodyFontSizePoints = 11.0;
+
     public function render(string $bodyHtml, string $headerHtml = '', string $footerHtml = ''): string
     {
         $cacheDirectory = storage_path('framework/cache/data');
@@ -46,6 +48,7 @@ final class TemplateDocxRenderer
 
         $previousTempDirectory = Settings::getTempDir();
         Settings::setTempDir($tempDirectory);
+        $this->bodyFontSizePoints = 11.0;
 
         try {
             $headerArtworkFlags = $this->artworkImageFlags($headerHtml, 'header');
@@ -89,7 +92,7 @@ final class TemplateDocxRenderer
             $writer = IOFactory::createWriter($document, 'Word2007');
             $docxPath = $tempDirectory.DIRECTORY_SEPARATOR.'template.docx';
             $writer->save($docxPath);
-            $this->applyHierarchicalListNumbering($docxPath);
+            $this->applyHierarchicalListNumbering($docxPath, $this->bodyFontSizePoints);
             $docx = file_get_contents($docxPath);
 
             if (! \is_string($docx) || ! str_starts_with($docx, "PK\x03\x04")) {
@@ -105,7 +108,7 @@ final class TemplateDocxRenderer
         }
     }
 
-    private function applyHierarchicalListNumbering(string $docxPath): void
+    private function applyHierarchicalListNumbering(string $docxPath, float $fontSizePoints): void
     {
         $zip = new \ZipArchive;
         if ($zip->open($docxPath) !== true) {
@@ -135,10 +138,13 @@ final class TemplateDocxRenderer
                     }
 
                     $firstLevelFormat = $firstLevel->getElementsByTagNameNS($namespace, 'numFmt')->item(0);
-                    if (! $firstLevelFormat instanceof DOMElement
-                        || $firstLevelFormat->getAttributeNS($namespace, 'val') !== 'decimal') {
+                    $firstLevelFormatValue = $firstLevelFormat instanceof DOMElement
+                        ? $firstLevelFormat->getAttributeNS($namespace, 'val')
+                        : '';
+                    if (! \in_array($firstLevelFormatValue, ['decimal', 'bullet'], true)) {
                         continue;
                     }
+                    $isOrdered = $firstLevelFormatValue === 'decimal';
 
                     foreach ($levels as $level) {
                         if (! $level instanceof DOMElement) {
@@ -153,14 +159,35 @@ final class TemplateDocxRenderer
                             continue;
                         }
 
+                        $indent = $level->getElementsByTagNameNS($namespace, 'ind')->item(0);
+                        if (! $indent instanceof DOMElement) {
+                            if ($isOrdered) {
+                                throw new RuntimeException('The DOCX numbering level could not be updated.');
+                            }
+
+                            continue;
+                        }
+
+                        $levelIndentTwips = (int) round(1.75 * $fontSizePoints * 20 * ($levelIndex + 1));
+                        $hangingTwips = (int) round(1.5 * $fontSizePoints * 20);
+                        $indent->setAttributeNS($namespace, 'w:left', (string) $levelIndentTwips);
+                        $indent->setAttributeNS($namespace, 'w:hanging', (string) $hangingTwips);
+                        foreach ($level->getElementsByTagNameNS($namespace, 'tab') as $tab) {
+                            if ($tab instanceof DOMElement) {
+                                $tab->setAttributeNS($namespace, 'w:pos', (string) $levelIndentTwips);
+                            }
+                        }
+
+                        if (! $isOrdered) {
+                            continue;
+                        }
+
                         $format = $level->getElementsByTagNameNS($namespace, 'numFmt')->item(0);
                         $label = $level->getElementsByTagNameNS($namespace, 'lvlText')->item(0);
                         $suffix = $level->getElementsByTagNameNS($namespace, 'suff')->item(0);
                         $justification = $level->getElementsByTagNameNS($namespace, 'lvlJc')->item(0);
-                        $indent = $level->getElementsByTagNameNS($namespace, 'ind')->item(0);
                         if (! $format instanceof DOMElement || ! $label instanceof DOMElement
-                            || ! $suffix instanceof DOMElement || ! $justification instanceof DOMElement
-                            || ! $indent instanceof DOMElement) {
+                            || ! $suffix instanceof DOMElement || ! $justification instanceof DOMElement) {
                             throw new RuntimeException('The DOCX numbering level could not be updated.');
                         }
 
@@ -172,7 +199,6 @@ final class TemplateDocxRenderer
                         );
                         $suffix->setAttributeNS($namespace, 'w:val', 'nothing');
                         $justification->setAttributeNS($namespace, 'w:val', 'right');
-                        $indent->setAttributeNS($namespace, 'w:hanging', '600');
                     }
                 }
 
@@ -338,6 +364,12 @@ final class TemplateDocxRenderer
         if (! \is_string($styledHtml)) {
             throw new RuntimeException('The template body spacing could not be prepared for DOCX export.');
         }
+
+        $this->bodyFontSizePoints = match (true) {
+            preg_match('/^(\d+(?:\.\d+)?)pt$/iD', $fontSize, $pointMatch) === 1 => (float) $pointMatch[1],
+            preg_match('/^(\d+(?:\.\d+)?)px$/iD', $fontSize, $pixelMatch) === 1 => (float) $pixelMatch[1] * 0.75,
+            default => 11.0,
+        };
 
         return '<div style="font-family: '.$fontFamily.'; font-size: '.$fontSize.'; line-height: '.$lineHeight.'; color: #293650;">'
             .$styledHtml

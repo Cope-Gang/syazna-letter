@@ -1088,6 +1088,35 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         return false;
     };
 
+    const promoteEmptyOrderedListContainers = (editor) => {
+        [...editor.querySelectorAll('ol')].reverse().forEach((list) => {
+            let changed = true;
+            while (changed) {
+                changed = false;
+                for (const item of [...list.children]) {
+                    if (!(item instanceof HTMLLIElement) || hasMeaningfulContent(item)) {
+                        continue;
+                    }
+                    if ([...item.children].some((child) => child instanceof HTMLUListElement)) {
+                        continue;
+                    }
+                    const promotedItems = [...item.children]
+                        .filter((child) => child instanceof HTMLOListElement)
+                        .flatMap((nested) => [...nested.children]
+                            .filter((child) => child instanceof HTMLLIElement));
+                    if (promotedItems.length === 0) {
+                        continue;
+                    }
+
+                    promotedItems.forEach((promoted) => list.insertBefore(promoted, item));
+                    item.remove();
+                    changed = true;
+                    break;
+                }
+            }
+        });
+    };
+
     const normalizeOrderedListStarts = (editor) => {
         const contexts = [];
         [...editor.querySelectorAll('ol')].forEach((list) => {
@@ -1133,6 +1162,7 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
 
     const syncOrderedListMarkers = (editor) => {
         normalizeListNesting(editor);
+        promoteEmptyOrderedListContainers(editor);
         normalizeOrderedListStarts(editor);
 
         const syncListNumbers = (node, parentNumbers = []) => {
@@ -1224,6 +1254,91 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
         return editor.contains(range.startContainer) && editor.contains(range.endContainer)
             ? range
             : null;
+    };
+
+    const inlineFormattingTags = new Set(['strong', 'b', 'em', 'i', 'u', 's', 'sub', 'sup', 'span']);
+
+    const inlineFormattingAncestors = (node, boundary) => {
+        const ancestors = [];
+        let element = node instanceof Node ? node.parentElement : null;
+        while (element && element !== boundary) {
+            const tag = element.tagName.toLowerCase();
+            if (inlineFormattingTags.has(tag) && (tag !== 'span' || element.getAttribute('style'))) {
+                ancestors.unshift(element);
+            }
+            element = element.parentElement;
+        }
+
+        return ancestors;
+    };
+
+    const cloneInlineWrapper = (ancestor) => {
+        const wrapper = document.createElement(ancestor.tagName.toLowerCase());
+        const style = ancestor.getAttribute('style');
+        if (style) {
+            wrapper.setAttribute('style', style);
+        }
+
+        return wrapper;
+    };
+
+    const matchesInlineWrapper = (element, ancestor) => (
+        element instanceof Element
+        && element.tagName.toLowerCase() === ancestor.tagName.toLowerCase()
+        && (element.getAttribute('style') ?? '') === (ancestor.getAttribute('style') ?? '')
+    );
+
+    const wrapAllChildren = (container, ancestors) => {
+        if (ancestors.length === 0 || !container.firstChild) {
+            return;
+        }
+
+        const wrappers = ancestors.map((ancestor) => cloneInlineWrapper(ancestor));
+        wrappers.forEach((wrapper, index) => {
+            if (index > 0) {
+                wrappers[index - 1].append(wrapper);
+            }
+        });
+        const nodes = [...container.childNodes];
+        nodes.forEach((node) => wrappers[wrappers.length - 1].append(node));
+        container.append(wrappers[0]);
+    };
+
+    const wrapBoundaryChild = (container, child, ancestors) => {
+        if (!child || ancestors.length === 0) {
+            return;
+        }
+
+        let target = child;
+        for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+            if (matchesInlineWrapper(target, ancestors[index])) {
+                continue;
+            }
+            const wrapper = cloneInlineWrapper(ancestors[index]);
+            target.parentNode.insertBefore(wrapper, target);
+            wrapper.append(target);
+            target = wrapper;
+        }
+    };
+
+    const serializeEditorRangeHtml = (range, editor) => {
+        const container = document.createElement('div');
+        container.append(range.cloneContents());
+
+        const startAncestors = inlineFormattingAncestors(range.startContainer, editor);
+        const endAncestors = inlineFormattingAncestors(range.endContainer, editor);
+        const endSet = new Set(endAncestors);
+        const startSet = new Set(startAncestors);
+        const commonAncestors = startAncestors.filter((ancestor) => endSet.has(ancestor));
+        const startOnlyAncestors = startAncestors.filter((ancestor) => !endSet.has(ancestor));
+        const endOnlyAncestors = endAncestors.filter((ancestor) => !startSet.has(ancestor));
+
+        const endChild = container.lastChild;
+        wrapBoundaryChild(container, container.firstChild, startOnlyAncestors);
+        wrapBoundaryChild(container, endChild, endOnlyAncestors);
+        wrapAllChildren(container, commonAncestors);
+
+        return sanitizeEditorHtml(container.innerHTML);
     };
 
     const getPlainTextFromTransfer = (transfer) => {
@@ -1785,8 +1900,12 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 return;
             }
 
+            const html = serializeEditorRangeHtml(range, editor);
             event.dataTransfer.clearData();
             event.dataTransfer.setData('text/plain', text);
+            if (html !== '') {
+                event.dataTransfer.setData('text/html', html);
+            }
             event.dataTransfer.effectAllowed = 'copyMove';
             activeEditorDrag = { editor, range: range.cloneRange() };
         });
@@ -1804,8 +1923,9 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
             event.dataTransfer.dropEffect = activeEditorDrag ? 'move' : 'copy';
         });
         editor.addEventListener('drop', (event) => {
+            const html = sanitizeEditorHtml(event.dataTransfer?.getData('text/html') ?? '');
             const text = getPlainTextFromTransfer(event.dataTransfer);
-            if (text === null) {
+            if ((html === '' && text === null) || (html === '' && text === '')) {
                 return;
             }
 
@@ -1846,9 +1966,15 @@ document.querySelectorAll('[data-template-builder]').forEach((form) => {
                 }
             }
 
-            if (text !== '') {
+            if (html !== '') {
+                document.execCommand('insertHTML', false, html);
+            } else if (text !== null && text !== '') {
                 document.execCommand('insertText', false, text);
             }
+            syncOrderedListMarkers(editor);
+            saveEditorSelection(editor);
+            updateHiddenSection(editor);
+            updatePreview();
         });
     });
 

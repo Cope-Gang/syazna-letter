@@ -217,6 +217,7 @@ final class LetterTemplateContent
             $this->normalizeListNesting($container);
             $this->sanitizeChildren($container, $attribute);
             $this->normalizeListNesting($container);
+            $this->promoteEmptyOrderedListContainers($container);
             $this->normalizeOrderedListStarts($container);
             $this->syncListMarkers($container);
             if ($container->getElementsByTagName('img')->length > self::MAX_IMAGES_PER_SECTION) {
@@ -383,6 +384,63 @@ final class LetterTemplateContent
                 && $child instanceof DOMElement
                 && \in_array(strtolower($child->tagName), ['ol', 'ul'], true)) {
                 $previousListItem->appendChild($child);
+            }
+        }
+    }
+
+    private function promoteEmptyOrderedListContainers(DOMElement $container): void
+    {
+        $lists = [];
+        foreach ($container->getElementsByTagName('ol') as $list) {
+            if ($list instanceof DOMElement) {
+                $lists[] = $list;
+            }
+        }
+
+        foreach (array_reverse($lists) as $list) {
+            $changed = true;
+            while ($changed) {
+                $changed = false;
+                foreach (iterator_to_array($list->childNodes) as $item) {
+                    if (! $item instanceof DOMElement || strtolower($item->tagName) !== 'li') {
+                        continue;
+                    }
+                    if ($this->hasMeaningfulListItemContent($item)) {
+                        continue;
+                    }
+                    $hasNestedUnorderedList = false;
+                    $promotedItems = [];
+                    foreach ($item->childNodes as $child) {
+                        if (! $child instanceof DOMElement) {
+                            continue;
+                        }
+                        $childTag = strtolower($child->tagName);
+                        if ($childTag === 'ul') {
+                            $hasNestedUnorderedList = true;
+
+                            break;
+                        }
+                        if ($childTag !== 'ol') {
+                            continue;
+                        }
+                        foreach ($child->childNodes as $nestedItem) {
+                            if ($nestedItem instanceof DOMElement && strtolower($nestedItem->tagName) === 'li') {
+                                $promotedItems[] = $nestedItem;
+                            }
+                        }
+                    }
+                    if ($hasNestedUnorderedList || $promotedItems === []) {
+                        continue;
+                    }
+
+                    foreach ($promotedItems as $promotedItem) {
+                        $list->insertBefore($promotedItem, $item);
+                    }
+                    $list->removeChild($item);
+                    $changed = true;
+
+                    break;
+                }
             }
         }
     }

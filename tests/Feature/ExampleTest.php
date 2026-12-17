@@ -925,7 +925,7 @@ class ExampleTest extends TestCase
         }
     }
 
-    public function test_ordered_list_markers_continue_and_hide_empty_nested_containers(): void
+    public function test_ordered_list_markers_continue_and_promote_empty_nested_containers(): void
     {
         $html = '<ol start="4"><li data-letter-list-number="999">Parent<ol><li>Child</li>'
             .'<li><ol><li>Grandchild</li><li>Next grandchild</li></ol></li><li>Next child</li></ol></li></ol>'
@@ -935,17 +935,27 @@ class ExampleTest extends TestCase
 
         $this->assertStringContainsString('<ol><li data-letter-list-number="1">Parent', $sanitizedHtml);
         $this->assertStringContainsString('<li data-letter-list-number="1.1">Child</li>', $sanitizedHtml);
-        $this->assertStringContainsString(
-            '<li data-letter-list-number="1.2" data-letter-list-container="true"><ol>',
-            $sanitizedHtml,
-        );
-        $this->assertStringContainsString('<li data-letter-list-number="1.2.1">Grandchild</li>', $sanitizedHtml);
-        $this->assertStringContainsString('<li data-letter-list-number="1.2.2">Next grandchild</li>', $sanitizedHtml);
-        $this->assertStringContainsString('<li data-letter-list-number="1.3">Next child</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.2">Grandchild</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.3">Next grandchild</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.4">Next child</li>', $sanitizedHtml);
+        $this->assertStringNotContainsString('data-letter-list-container', $sanitizedHtml);
         $this->assertStringContainsString(
             '<ol start="9"><li data-letter-list-number="9">Continued item</li></ol>',
             $sanitizedHtml,
         );
+    }
+
+    public function test_nested_ordered_items_without_a_parent_heading_are_promoted(): void
+    {
+        $html = '<ol><li>Sixth heading<ol><li>Sixth detail</li></ol></li>'
+            .'<li><ol><li>Seventh heading</li></ol></li></ol>';
+
+        $sanitizedHtml = app(LetterTemplateContent::class)->sanitizeHtml($html);
+
+        $this->assertStringContainsString('<li data-letter-list-number="1">Sixth heading', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="1.1">Sixth detail</li>', $sanitizedHtml);
+        $this->assertStringContainsString('<li data-letter-list-number="2">Seventh heading</li>', $sanitizedHtml);
+        $this->assertStringNotContainsString('2.1', $sanitizedHtml);
     }
 
     public function test_ordered_list_numbers_continue_across_sibling_lists_and_never_repeat(): void
@@ -1027,6 +1037,7 @@ class ExampleTest extends TestCase
             $this->assertNotFalse($levels);
 
             $levelLabels = [];
+            $levelIndents = [];
             foreach ($levels as $levelNode) {
                 if (! $levelNode instanceof \DOMElement) {
                     $this->fail('The DOCX numbering level is invalid.');
@@ -1048,6 +1059,18 @@ class ExampleTest extends TestCase
                     'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
                     'val',
                 );
+                $indent = $level->getElementsByTagNameNS(
+                    'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+                    'ind',
+                )->item(0);
+                $this->assertInstanceOf(\DOMElement::class, $indent);
+                if (! $indent instanceof \DOMElement) {
+                    $this->fail('The DOCX numbering indent is invalid.');
+                }
+                $levelIndents[$levelIndex] = [
+                    $indent->getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'left'),
+                    $indent->getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'hanging'),
+                ];
             }
 
             $this->assertSame([
@@ -1056,6 +1079,12 @@ class ExampleTest extends TestCase
                 '%1.%2.%3.  ',
                 '%1.%2.%3.%4.  ',
             ], \array_slice($levelLabels, 0, 4));
+            $this->assertSame([
+                ['385', '330'],
+                ['770', '330'],
+                ['1155', '330'],
+                ['1540', '330'],
+            ], \array_slice($levelIndents, 0, 4, true));
 
             $document = new \DOMDocument('1.0', 'UTF-8');
             $this->assertTrue($document->loadXML($documentXml, LIBXML_NONET));
