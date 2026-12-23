@@ -632,11 +632,108 @@ class ExampleTest extends TestCase
             ->withSession(['letter.organization_id' => $organizationId])
             ->get('/syazna/super-admin')
             ->assertForbidden();
+        $this->get('/syazna/super-admin/dashboard')->assertForbidden();
         $this->post('/syazna/super-admin/reference-codes/backfill')
             ->assertForbidden();
         $this->get('/')
             ->assertOk()
-            ->assertDontSee('href="'.route('syazna.super-admin.index').'"', false);
+            ->assertDontSee('href="'.route('syazna.super-admin.index').'"', false)
+            ->assertDontSee('Reference codes');
+    }
+
+    public function test_super_admin_dashboard_shows_system_wide_statistics(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        User::factory()->create(['status' => 'inactive']);
+        $firstOrganizationId = $this->createOrganization('dashboard-first-organization');
+        $secondOrganizationId = $this->createOrganization('dashboard-second-organization');
+        $subOrganizationId = $this->createSubOrganization($firstOrganizationId, 'Dashboard Division');
+        $member = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($member, $firstOrganizationId);
+        DB::connection('core')->table('memberships')
+            ->where('user_id', $member->getAuthIdentifier())
+            ->where('organization_id', $firstOrganizationId)
+            ->update(['sub_organization_id' => $subOrganizationId]);
+        [$publishedTemplateId, $publishedVersionId] = $this->createPublishedTemplate($firstOrganizationId);
+        DB::connection('letter')->table('letter_templates')
+            ->where('id', $publishedTemplateId)
+            ->update(['sub_organization_id' => $subOrganizationId]);
+
+        DB::connection('letter')->table('letter_templates')->insert([
+            'id' => (string) Str::ulid(),
+            'organization_id' => $secondOrganizationId,
+            'title' => 'Draft dashboard template',
+            'category' => 'employment',
+            'status' => 'draft',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::connection('letter')->table('generated_letters')->insert([
+            'id' => (string) Str::ulid(),
+            'organization_id' => $firstOrganizationId,
+            'sub_organization_id' => $subOrganizationId,
+            'template_id' => $publishedTemplateId,
+            'template_version_id' => $publishedVersionId,
+            'field_values' => '{}',
+            'generated_at' => now(),
+        ]);
+        DB::connection('letter')->table('letter_system_settings')->insert([
+            'organization_id' => $firstOrganizationId,
+            'setting_key' => 'maintenance_mode',
+            'setting_value' => '1',
+        ]);
+
+        $this->actingAs($superAdmin)
+            ->withSession(['letter.organization_id' => $firstOrganizationId])
+            ->get(route('syazna.super-admin.dashboard'))
+            ->assertOk()
+            ->assertViewHas('statistics', [
+                'organizations' => 2,
+                'activeOrganizations' => 2,
+                'organizationsWithoutPublishedTemplates' => 1,
+                'subOrganizations' => 1,
+                'userAccounts' => 3,
+                'activeAccounts' => 2,
+                'superAdmins' => 1,
+                'templates' => 2,
+                'draftTemplates' => 1,
+                'publishedTemplates' => 1,
+                'generatedLetters' => 1,
+                'generatedLettersLast30Days' => 1,
+                'organizationsInMaintenance' => 1,
+            ])
+            ->assertViewHas('letterActivity', fn (array $activity): bool => count($activity) === 7
+                && array_sum(array_column($activity, 'count')) === 1)
+            ->assertViewHas('organizations', function ($organizations) use (
+                $firstOrganizationId,
+                $secondOrganizationId,
+                $subOrganizationId,
+            ): bool {
+                $organization = $organizations->firstWhere('id', $firstOrganizationId);
+                $organizationWithoutTemplates = $organizations->firstWhere('id', $secondOrganizationId);
+                $subsidiary = $organization?->subsidiaries->firstWhere('id', $subOrganizationId);
+
+                return $organization !== null
+                    && $organization->active_members === 1
+                    && $organization->published_templates === 1
+                    && $organization->total_templates === 1
+                    && $organization->recent_letters === 1
+                    && $subsidiary !== null
+                    && $subsidiary->active_members === 1
+                    && $subsidiary->published_templates === 1
+                    && $subsidiary->total_templates === 1
+                    && $subsidiary->recent_letters === 1
+                    && $organizationWithoutTemplates !== null
+                    && $organizationWithoutTemplates->published_templates === 0;
+            })
+            ->assertSee('Super admin dashboard')
+            ->assertSee('Reference code tools')
+            ->assertSee('href="'.route('syazna.super-admin.index').'"', false)
+            ->assertSee('Organization overview')
+            ->assertSee('Needs attention');
     }
 
     public function test_person_code_backfill_covers_active_memberships_and_keeps_codes_stable(): void

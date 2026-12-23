@@ -1,13 +1,13 @@
 @extends('layouts.letter')
 
-@section('title', __('Super admin'))
+@section('title', __('Reference codes'))
 
 @section('content')
 <section class="page-heading">
     <div>
         <span class="eyebrow">{{ __('SYAZNA') }}</span>
-        <h1>{{ __('Super admin') }}</h1>
-        <p>{{ __('Manage website-wide Syazna Letter operations.') }}</p>
+        <h1>{{ __('Reference codes') }}</h1>
+        <p>{{ __('Manage organization and subsidiary reference codes.') }}</p>
     </div>
 </section>
 

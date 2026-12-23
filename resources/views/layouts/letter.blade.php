@@ -114,8 +114,8 @@
             [
                 'label' => __('SYAZNA'),
                 'items' => [
+                    ['label' => __('Super admin dashboard'), 'route' => 'syazna.super-admin.dashboard', 'match' => 'syazna.super-admin.dashboard', 'icon' => 'grid', 'permission' => 'letter.super-admin'],
                     ['label' => __('Organizations'), 'route' => 'syazna.organizations.index', 'match' => 'syazna.organizations.*', 'icon' => 'building', 'permission' => 'letter.organization.settings.manage'],
-                    ['label' => __('Super admin'), 'route' => 'syazna.super-admin.index', 'match' => 'syazna.super-admin.*', 'icon' => 'shield', 'permission' => 'letter.super-admin'],
                     ['label' => __('Maintenance'), 'route' => 'maintenance.index', 'match' => 'maintenance.*', 'icon' => 'settings', 'permission' => 'letter.system.maintenance'],
                     ['label' => __('Help & support'), 'route' => 'help', 'match' => 'help', 'icon' => 'help'],
                 ],

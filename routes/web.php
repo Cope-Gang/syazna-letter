@@ -65,6 +65,9 @@ Route::middleware(['letter.access', 'letter.maintenance'])->group(function () {
         ->name('maintenance.types.status');
     Route::post('/locale/switch', LocaleSwitchController::class)->name('locale.switch');
     Route::post('/organizations/switch', OrganizationSwitchController::class)->name('organizations.switch');
+    Route::get('/syazna/super-admin/dashboard', [SuperAdminController::class, 'dashboard'])
+        ->middleware('can:letter.super-admin')
+        ->name('syazna.super-admin.dashboard');
     Route::get('/syazna/super-admin', [SuperAdminController::class, 'index'])
         ->middleware('can:letter.super-admin')
         ->name('syazna.super-admin.index');
