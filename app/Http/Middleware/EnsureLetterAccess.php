@@ -26,7 +26,9 @@ class EnsureLetterAccess
         $identitySession = app(LetterIdentitySession::class);
         $identity = $identitySession->current($request);
 
-        if ($identity === null || ($identity['user']['is_internal'] ?? false) !== true) {
+        if ($identity === null
+            || (($identity['user']['is_internal'] ?? false) !== true
+                && ($identity['user']['is_super_admin'] ?? false) !== true)) {
             Auth::guard()->logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

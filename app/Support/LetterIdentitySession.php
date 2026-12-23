@@ -45,19 +45,33 @@ final class LetterIdentitySession
             ->where('organizations.is_internal', true)
             ->exists();
 
-        if (! $isInternal) {
+        $isSuperAdmin = (bool) $user->is_super_admin;
+        if (! $isInternal && ! $isSuperAdmin) {
             return null;
         }
 
         if ($organizationId === null) {
-            $organizationId = $core->table('memberships')
+            $membershipOrganizationQuery = $core->table('memberships')
                 ->join('organizations', 'organizations.id', '=', 'memberships.organization_id')
                 ->where('memberships.user_id', $user->getAuthIdentifier())
                 ->where('memberships.status', 'active')
-                ->where('organizations.status', 'active')
-                ->where('organizations.is_internal', true)
+                ->where('organizations.status', 'active');
+
+            if (! $isSuperAdmin) {
+                $membershipOrganizationQuery->where('organizations.is_internal', true);
+            }
+
+            $organizationId = $membershipOrganizationQuery
                 ->orderBy('organizations.id')
                 ->value('organizations.id');
+
+            if ($organizationId === null && $isSuperAdmin) {
+                $organizationId = $core->table('organizations')
+                    ->where('status', 'active')
+                    ->where('is_internal', true)
+                    ->orderBy('id')
+                    ->value('id');
+            }
         }
 
         $organizationQuery = $core->table('organizations')
@@ -89,14 +103,14 @@ final class LetterIdentitySession
             ])
             ->all();
         $permissionMap = app(LetterPermissions::class);
-        $permissions = $permissionMap->forMembership(null, true);
+        $permissions = $permissionMap->forMembership(null, $isInternal || $isSuperAdmin);
 
         return $this->normalize([
             'user' => [
                 'id' => (string) $user->getAuthIdentifier(),
                 'name' => $user->name,
                 'status' => 'active',
-                'is_super_admin' => (bool) $user->is_super_admin,
+                'is_super_admin' => $isSuperAdmin,
                 'is_internal' => $isInternal,
             ],
             'membership' => $membership,
@@ -134,7 +148,7 @@ final class LetterIdentitySession
         $permissions = $payload['permissions'];
         $isSuperAdmin = $user['is_super_admin'] ?? false;
         $isInternal = $user['is_internal'] ?? false;
-        if (! is_bool($isSuperAdmin) || ! is_bool($isInternal) || ! $isInternal) {
+        if (! is_bool($isSuperAdmin) || ! is_bool($isInternal) || (! $isInternal && ! $isSuperAdmin)) {
             return null;
         }
 

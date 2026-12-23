@@ -64,7 +64,8 @@ final class LetterPermissions
     public function isGlobalAdministrator(?array $identity): bool
     {
         return $identity !== null
-            && ($identity['user']['is_internal'] ?? false) === true;
+            && (($identity['user']['is_internal'] ?? false) === true
+                || ($identity['user']['is_super_admin'] ?? false) === true);
     }
 
     /**

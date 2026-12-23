@@ -2966,24 +2966,49 @@ class ExampleTest extends TestCase
         $this->get('/administration/members')->assertOk();
     }
 
-    public function test_super_admin_without_internal_membership_is_denied(): void
+    public function test_super_admin_without_internal_membership_can_sign_in_with_full_access(): void
     {
         $user = User::factory()->create([
             'status' => 'active',
             'is_super_admin' => true,
         ]);
-        $organizationId = $this->createOrganization('super-admin-non-internal', isInternal: false);
-        $this->giveMembership($user, $organizationId);
+        $this->createOrganization('super-admin-non-internal', isInternal: false);
+        $internalOrganizationId = $this->createOrganization('super-admin-internal-fallback');
 
-        $this->withSession([
-            'letter.requested_organization_id' => $organizationId,
-        ])->post('/login', [
+        $this->from('/login')->post('/login', [
             'email' => $user->email,
             'password' => 'password',
-        ])->assertRedirect('/access-denied');
+        ])->assertRedirect('/');
 
-        $this->assertGuest();
-        $this->get('/access-denied')->assertOk();
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame($internalOrganizationId, session('letter.organization_id'));
+        $this->get('/syazna/super-admin')->assertOk();
+        $this->get('/syazna/organizations')->assertOk();
+        $this->get('/administration/departments')->assertOk();
+    }
+
+    public function test_super_admin_defaults_to_an_active_organization_they_belong_to(): void
+    {
+        $user = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $this->createOrganization('super-admin-internal-fallback');
+        $memberOrganizationId = $this->createOrganization('super-admin-member-organization', isInternal: false);
+        $this->giveMembership($user, $memberOrganizationId);
+        $subOrganizationId = $this->createSubOrganization($memberOrganizationId, 'Super Admin Division');
+        DB::connection('core')->table('memberships')
+            ->where('user_id', $user->getAuthIdentifier())
+            ->where('organization_id', $memberOrganizationId)
+            ->update(['sub_organization_id' => $subOrganizationId]);
+
+        $this->from('/login')->post('/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ])->assertRedirect('/');
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame($memberOrganizationId, session('letter.organization_id'));
     }
 
     public function test_internal_users_can_manage_maintenance_catalogs_and_audit_changes(): void
@@ -3738,7 +3763,7 @@ class ExampleTest extends TestCase
         $this->assertSame('Offer', $displayType->name);
     }
 
-    public function test_internal_users_can_manage_organizations_but_unassociated_super_admins_cannot(): void
+    public function test_internal_users_and_unassociated_super_admins_can_manage_organizations(): void
     {
         $organizationId = $this->createOrganization();
         $this->createSubOrganization($organizationId, 'North Division');
@@ -3766,7 +3791,7 @@ class ExampleTest extends TestCase
             ->assertNotFound();
 
         $this->get('/syazna/organizations')
-            ->assertRedirect('/access-denied');
+            ->assertOk();
     }
 
     public function test_department_management_respects_owner_scope_and_assigned_members(): void
