@@ -146,61 +146,141 @@
             <a class="super-admin-inline-link" href="{{ route('syazna.organizations.index') }}">{{ __('View all organizations') }} <span aria-hidden="true">&rarr;</span></a>
         </div>
 
-        @if ($organizations->isEmpty())
-            <div class="super-admin-empty-state">{{ __('No organizations have been added yet.') }}</div>
+        <form class="super-admin-org-filters" method="get" action="{{ route('syazna.super-admin.dashboard') }}">
+            <label class="super-admin-org-filter-field">
+                <span>{{ __('Search') }}</span>
+                <input
+                    type="search"
+                    name="search"
+                    value="{{ $filters['search'] ?? '' }}"
+                    placeholder="{{ __('Organization or subsidiary') }}"
+                    autocomplete="off"
+                >
+            </label>
+            <label class="super-admin-org-filter-field">
+                <span>{{ __('Status') }}</span>
+                <select name="status">
+                    <option value="">{{ __('All statuses') }}</option>
+                    <option value="active" @selected(($filters['status'] ?? '') === 'active')>{{ __('Active') }}</option>
+                    <option value="inactive" @selected(($filters['status'] ?? '') === 'inactive')>{{ __('Inactive') }}</option>
+                </select>
+            </label>
+            <label class="super-admin-org-filter-field">
+                <span>{{ __('Organization type') }}</span>
+                <select name="type">
+                    <option value="">{{ __('All types') }}</option>
+                    <option value="internal" @selected(($filters['type'] ?? '') === 'internal')>{{ __('Internal') }}</option>
+                    <option value="customer" @selected(($filters['type'] ?? '') === 'customer')>{{ __('Customer') }}</option>
+                </select>
+            </label>
+            <button class="super-admin-filter-button" type="submit">{{ __('Apply filters') }}</button>
+            @if ($hasOrganizationFilters)
+                <a class="super-admin-clear-filters" href="{{ route('syazna.super-admin.dashboard') }}">{{ __('Clear') }}</a>
+            @endif
+        </form>
+
+        @if ($organizations->count() === 0)
+            <div class="super-admin-empty-state">
+                {{ $hasOrganizationFilters ? __('No organizations match these filters.') : __('No organizations have been added yet.') }}
+            </div>
         @else
             <div class="super-admin-org-overview">
                 <div class="super-admin-org-overview-header" aria-hidden="true">
-                    <span>{{ __('Organization') }}</span>
-                    <span>{{ __('Active members') }}</span>
-                    <span>{{ __('Published / total templates') }}</span>
-                    <span>{{ __('Letters · 30 days') }}</span>
+                    <div class="super-admin-org-overview-header-main">
+                        <span>{{ __('Organization') }}</span>
+                        <span>{{ __('Active members') }}</span>
+                        <span>{{ __('Published / total templates') }}</span>
+                        <span>{{ __('Letters · 30 days') }}</span>
+                    </div>
+                    <span>{{ __('Workspace') }}</span>
                 </div>
                 @foreach ($organizations as $organization)
-                    <details class="super-admin-org-card">
-                        <summary class="super-admin-org-summary">
-                            <span class="super-admin-org-identity">
-                                <span class="super-admin-organization-mark" aria-hidden="true">{{ mb_strtoupper(mb_substr($organization->name, 0, 1)) }}</span>
-                                <span class="super-admin-organization-name">
-                                    <strong>{{ $organization->name }}</strong>
-                                    <small>
-                                        <span class="super-admin-status-badge {{ $organization->status === 'active' ? 'is-active' : 'is-inactive' }}">{{ __($organization->status) }}</span>
-                                        @if ($organization->maintenance_enabled)
-                                            <span class="super-admin-status-badge is-maintenance">{{ __('Maintenance') }}</span>
-                                        @endif
-                                        <span>{{ trans_choice(':count subsidiary|:count subsidiaries', $organization->subsidiaries->count(), ['count' => number_format($organization->subsidiaries->count())]) }}</span>
-                                    </small>
+                    <div class="super-admin-org-entry">
+                        <details class="super-admin-org-card">
+                            <summary class="super-admin-org-summary">
+                                <span class="super-admin-org-identity">
+                                    <span class="super-admin-organization-mark" aria-hidden="true">{{ mb_strtoupper(mb_substr($organization->name, 0, 1)) }}</span>
+                                    <span class="super-admin-organization-name">
+                                        <strong>{{ $organization->name }}</strong>
+                                        <small>
+                                            <span class="super-admin-status-badge {{ $organization->status === 'active' ? 'is-active' : 'is-inactive' }}">{{ __($organization->status) }}</span>
+                                            @if ($organization->maintenance_enabled)
+                                                <span class="super-admin-status-badge is-maintenance">{{ __('Maintenance') }}</span>
+                                            @endif
+                                            <span>{{ trans_choice(':count subsidiary|:count subsidiaries', $organization->subsidiaries->count(), ['count' => number_format($organization->subsidiaries->count())]) }}</span>
+                                        </small>
+                                    </span>
                                 </span>
-                            </span>
-                            <span class="super-admin-org-metric" data-label="{{ __('Active members') }}">{{ number_format($organization->active_members) }}</span>
-                            <span class="super-admin-org-metric" data-label="{{ __('Published / total templates') }}">
-                                <strong>{{ number_format($organization->published_templates) }}</strong><span> / {{ number_format($organization->total_templates) }}</span>
-                            </span>
-                            <span class="super-admin-org-metric" data-label="{{ __('Letters · 30 days') }}">{{ number_format($organization->recent_letters) }}</span>
-                        </summary>
+                                <span class="super-admin-org-metric" data-label="{{ __('Active members') }}">{{ number_format($organization->active_members) }}</span>
+                                <span class="super-admin-org-metric" data-label="{{ __('Published / total templates') }}">
+                                    <strong>{{ number_format($organization->published_templates) }}</strong><span> / {{ number_format($organization->total_templates) }}</span>
+                                </span>
+                                <span class="super-admin-org-metric" data-label="{{ __('Letters · 30 days') }}">{{ number_format($organization->recent_letters) }}</span>
+                            </summary>
 
-                        <div class="super-admin-subsidiary-list">
-                            @forelse ($organization->subsidiaries as $subsidiary)
-                                <div class="super-admin-subsidiary-row">
-                                    <span class="super-admin-subsidiary-identity">
-                                        <span class="super-admin-subsidiary-branch" aria-hidden="true"></span>
-                                        <span>
-                                            <strong>{{ $subsidiary->name }}</strong>
-                                            <small class="super-admin-status-badge {{ $subsidiary->status === 'active' ? 'is-active' : 'is-inactive' }}">{{ __($subsidiary->status) }}</small>
+                            <div class="super-admin-subsidiary-list">
+                                @forelse ($organization->subsidiaries as $subsidiary)
+                                    <div class="super-admin-subsidiary-row">
+                                        <span class="super-admin-subsidiary-identity">
+                                            <span class="super-admin-subsidiary-branch" aria-hidden="true"></span>
+                                            <span>
+                                                <strong>{{ $subsidiary->name }}</strong>
+                                                <small class="super-admin-status-badge {{ $subsidiary->status === 'active' ? 'is-active' : 'is-inactive' }}">{{ __($subsidiary->status) }}</small>
+                                            </span>
                                         </span>
-                                    </span>
-                                    <span class="super-admin-org-metric" data-label="{{ __('Active members') }}">{{ number_format($subsidiary->active_members) }}</span>
-                                    <span class="super-admin-org-metric" data-label="{{ __('Published / total templates') }}">
-                                        <strong>{{ number_format($subsidiary->published_templates) }}</strong><span> / {{ number_format($subsidiary->total_templates) }}</span>
-                                    </span>
-                                    <span class="super-admin-org-metric" data-label="{{ __('Letters · 30 days') }}">{{ number_format($subsidiary->recent_letters) }}</span>
-                                </div>
-                            @empty
-                                <p class="super-admin-no-subsidiaries">{{ __('No subsidiaries for this organization.') }}</p>
-                            @endforelse
-                        </div>
-                    </details>
+                                        <span class="super-admin-org-metric" data-label="{{ __('Active members') }}">{{ number_format($subsidiary->active_members) }}</span>
+                                        <span class="super-admin-org-metric" data-label="{{ __('Published / total templates') }}">
+                                            <strong>{{ number_format($subsidiary->published_templates) }}</strong><span> / {{ number_format($subsidiary->total_templates) }}</span>
+                                        </span>
+                                        <span class="super-admin-org-metric" data-label="{{ __('Letters · 30 days') }}">{{ number_format($subsidiary->recent_letters) }}</span>
+                                    </div>
+                                @empty
+                                    <p class="super-admin-no-subsidiaries">{{ __('No subsidiaries for this organization.') }}</p>
+                                @endforelse
+                            </div>
+                        </details>
+                        @if ($organization->status === 'active')
+                            <form class="super-admin-org-manage-form" method="post" action="{{ route('organizations.switch') }}">
+                                @csrf
+                                <input type="hidden" name="organization_id" value="{{ $organization->id }}">
+                                <button class="super-admin-org-manage-button" type="submit">{{ __('Manage workspace') }}</button>
+                            </form>
+                        @else
+                            <span class="super-admin-org-manage-unavailable">{{ __('Inactive') }}</span>
+                        @endif
+                    </div>
                 @endforeach
+            </div>
+
+            <div class="super-admin-org-pagination">
+                <span class="super-admin-org-pagination-summary">
+                    {{ __('Showing :first–:last of :total organizations', [
+                        'first' => number_format($organizations->firstItem()),
+                        'last' => number_format($organizations->lastItem()),
+                        'total' => number_format($organizations->total()),
+                    ]) }}
+                </span>
+                @if ($organizations->lastPage() > 1)
+                    <nav class="super-admin-org-pagination-controls" aria-label="{{ __('Organization pages') }}">
+                        @if ($organizations->onFirstPage())
+                            <span class="is-disabled" aria-disabled="true">{{ __('Previous') }}</span>
+                        @else
+                            <a href="{{ $organizations->previousPageUrl() }}">{{ __('Previous') }}</a>
+                        @endif
+                        @for ($page = max(1, $organizations->currentPage() - 2); $page <= min($organizations->lastPage(), $organizations->currentPage() + 2); $page++)
+                            @if ($page === $organizations->currentPage())
+                                <span class="is-current" aria-current="page">{{ $page }}</span>
+                            @else
+                                <a href="{{ $organizations->url($page) }}" aria-label="{{ __('Page :page', ['page' => $page]) }}">{{ $page }}</a>
+                            @endif
+                        @endfor
+                        @if ($organizations->hasMorePages())
+                            <a href="{{ $organizations->nextPageUrl() }}">{{ __('Next') }}</a>
+                        @else
+                            <span class="is-disabled" aria-disabled="true">{{ __('Next') }}</span>
+                        @endif
+                    </nav>
+                @endif
             </div>
         @endif
     </section>

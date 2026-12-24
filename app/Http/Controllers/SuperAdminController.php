@@ -21,6 +21,11 @@ class SuperAdminController extends Controller
     {
         $this->ensureSuperAdmin($request);
 
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:active,inactive'],
+            'type' => ['nullable', 'in:internal,customer'],
+        ]);
         $core = DB::connection('core');
         $letter = DB::connection('letter');
         $now = now();
@@ -28,12 +33,31 @@ class SuperAdminController extends Controller
         $activeOrganizationIds = $core->table('organizations')
             ->where('status', 'active')
             ->pluck('id');
-        $organizations = $core->table('organizations')
+        $organizationQuery = $core->table('organizations')
             ->select(['id', 'name', 'status', 'is_internal'])
+            ->when($filters['search'] ?? null, function ($query, string $search): void {
+                $query->where(function ($query) use ($search): void {
+                    $query->where('organizations.name', 'like', '%'.$search.'%')
+                        ->orWhereExists(function ($subsidiaries) use ($search): void {
+                            $subsidiaries->selectRaw('1')
+                                ->from('sub_organizations')
+                                ->whereColumn('sub_organizations.organization_id', 'organizations.id')
+                                ->where('sub_organizations.name', 'like', '%'.$search.'%');
+                        });
+                });
+            })
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when(
+                $filters['type'] ?? null,
+                fn ($query, string $type) => $query->where('is_internal', $type === 'internal'),
+            )
             ->orderBy('name')
-            ->get();
+            ->orderBy('id');
+        $organizations = $organizationQuery->paginate(5)->withQueryString();
+        $organizationIds = $organizations->getCollection()->pluck('id');
         $subsidiariesByOrganization = $core->table('sub_organizations')
             ->select(['id', 'organization_id', 'name', 'status'])
+            ->whereIn('organization_id', $organizationIds)
             ->orderBy('name')
             ->get()
             ->groupBy('organization_id');
@@ -41,6 +65,7 @@ class SuperAdminController extends Controller
             ->join('users', 'users.id', '=', 'memberships.user_id')
             ->where('memberships.status', 'active')
             ->where('users.status', 'active')
+            ->whereIn('memberships.organization_id', $organizationIds)
             ->select('memberships.organization_id')
             ->selectRaw('COUNT(*) as active_members')
             ->groupBy('memberships.organization_id')
@@ -51,12 +76,14 @@ class SuperAdminController extends Controller
             ->where('memberships.status', 'active')
             ->where('users.status', 'active')
             ->whereNotNull('memberships.sub_organization_id')
+            ->whereIn('memberships.organization_id', $organizationIds)
             ->select('memberships.sub_organization_id')
             ->selectRaw('COUNT(*) as active_members')
             ->groupBy('memberships.sub_organization_id')
             ->get()
             ->keyBy('sub_organization_id');
         $templateCountsByOrganization = $letter->table('letter_templates')
+            ->whereIn('organization_id', $organizationIds)
             ->select('organization_id')
             ->selectRaw('COUNT(*) as total_templates')
             ->selectRaw('SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as published_templates', ['published'])
@@ -65,6 +92,7 @@ class SuperAdminController extends Controller
             ->keyBy('organization_id');
         $templateCountsBySubsidiary = $letter->table('letter_templates')
             ->whereNotNull('sub_organization_id')
+            ->whereIn('organization_id', $organizationIds)
             ->select(['organization_id', 'sub_organization_id'])
             ->selectRaw('COUNT(*) as total_templates')
             ->selectRaw('SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as published_templates', ['published'])
@@ -73,6 +101,7 @@ class SuperAdminController extends Controller
             ->keyBy('sub_organization_id');
         $letterCountsByOrganization = $letter->table('generated_letters')
             ->where('generated_at', '>=', $activityWindow)
+            ->whereIn('organization_id', $organizationIds)
             ->select('organization_id')
             ->selectRaw('COUNT(*) as recent_letters')
             ->groupBy('organization_id')
@@ -81,6 +110,7 @@ class SuperAdminController extends Controller
         $letterCountsBySubsidiary = $letter->table('generated_letters')
             ->where('generated_at', '>=', $activityWindow)
             ->whereNotNull('sub_organization_id')
+            ->whereIn('organization_id', $organizationIds)
             ->select(['organization_id', 'sub_organization_id'])
             ->selectRaw('COUNT(*) as recent_letters')
             ->groupBy('organization_id', 'sub_organization_id')
@@ -89,6 +119,7 @@ class SuperAdminController extends Controller
         $organizationMaintenance = $letter->table('letter_system_settings')
             ->where('setting_key', 'maintenance_mode')
             ->where('setting_value', '1')
+            ->whereIn('organization_id', $organizationIds)
             ->pluck('organization_id')
             ->flip();
         $publishedOrganizationIds = $letter->table('letter_templates')
@@ -168,6 +199,10 @@ class SuperAdminController extends Controller
             ],
             'letterActivity' => $letterActivity,
             'organizations' => $organizations,
+            'filters' => $filters,
+            'hasOrganizationFilters' => collect($filters)->contains(
+                static fn ($value): bool => $value !== null && $value !== '',
+            ),
         ]);
     }
 

@@ -712,8 +712,9 @@ class ExampleTest extends TestCase
                 $secondOrganizationId,
                 $subOrganizationId,
             ): bool {
-                $organization = $organizations->firstWhere('id', $firstOrganizationId);
-                $organizationWithoutTemplates = $organizations->firstWhere('id', $secondOrganizationId);
+                $organizationCollection = $organizations->getCollection();
+                $organization = $organizationCollection->firstWhere('id', $firstOrganizationId);
+                $organizationWithoutTemplates = $organizationCollection->firstWhere('id', $secondOrganizationId);
                 $subsidiary = $organization?->subsidiaries->firstWhere('id', $subOrganizationId);
 
                 return $organization !== null
@@ -734,6 +735,92 @@ class ExampleTest extends TestCase
             ->assertSee('href="'.route('syazna.super-admin.index').'"', false)
             ->assertSee('Organization overview')
             ->assertSee('Needs attention');
+    }
+
+    public function test_super_admin_organization_overview_paginates_five_and_keeps_filters(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+
+        for ($index = 0; $index < 6; $index++) {
+            $this->createOrganization('dashboard-page-'.$index);
+        }
+        $inactiveOrganizationId = $this->createOrganization('dashboard-page-inactive');
+        DB::connection('core')->table('organizations')
+            ->where('id', $inactiveOrganizationId)
+            ->update(['status' => 'inactive']);
+        $this->createOrganization('dashboard-customer', isInternal: false);
+
+        $this->actingAs($superAdmin)
+            ->get(route('syazna.super-admin.dashboard', [
+                'status' => 'active',
+                'type' => 'internal',
+            ]))
+            ->assertOk()
+            ->assertViewHas('organizations', fn ($organizations): bool => $organizations->count() === 5
+                && $organizations->total() === 6
+                && $organizations->currentPage() === 1);
+
+        $this->get(route('syazna.super-admin.dashboard', [
+            'status' => 'active',
+            'type' => 'internal',
+            'page' => 2,
+        ]))
+            ->assertOk()
+            ->assertViewHas('organizations', function ($organizations): bool {
+                parse_str((string) parse_url($organizations->url(1), PHP_URL_QUERY), $query);
+
+                return $organizations->count() === 1
+                    && $organizations->total() === 6
+                    && $organizations->currentPage() === 2
+                    && $query === ['status' => 'active', 'type' => 'internal', 'page' => '1'];
+            });
+    }
+
+    public function test_super_admin_organization_search_matches_subsidiary_name(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $matchingOrganizationId = $this->createOrganization('dashboard-search-customer', isInternal: false);
+        $this->createSubOrganization($matchingOrganizationId, 'Distinctive Operations Division');
+        $this->createSubOrganization(
+            $this->createOrganization('dashboard-search-other'),
+            'Unrelated Division',
+        );
+
+        $this->actingAs($superAdmin)
+            ->get(route('syazna.super-admin.dashboard', [
+                'search' => 'Distinctive Operations',
+                'type' => 'customer',
+            ]))
+            ->assertOk()
+            ->assertViewHas('organizations', fn ($organizations): bool => $organizations->total() === 1
+                && $organizations->getCollection()->first()->id === $matchingOrganizationId);
+    }
+
+    public function test_super_admin_can_manage_an_organization_from_the_dashboard_overview(): void
+    {
+        $superAdmin = User::factory()->create([
+            'status' => 'active',
+            'is_super_admin' => true,
+        ]);
+        $organizationId = $this->createOrganization('dashboard-manage-workspace');
+
+        $this->actingAs($superAdmin)
+            ->get(route('syazna.super-admin.dashboard'))
+            ->assertOk()
+            ->assertSee('Manage workspace')
+            ->assertSee('name="organization_id" value="'.$organizationId.'"', false);
+
+        $this->post(route('organizations.switch'), [
+            'organization_id' => $organizationId,
+        ])
+            ->assertRedirect(route('home'))
+            ->assertSessionHas('letter.organization_id', $organizationId);
     }
 
     public function test_person_code_backfill_covers_active_memberships_and_keeps_codes_stable(): void
