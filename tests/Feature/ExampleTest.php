@@ -283,6 +283,52 @@ class ExampleTest extends TestCase
             ->assertHeader('content-type', 'application/pdf');
     }
 
+    public function test_internal_members_can_generate_letters_without_a_recipient(): void
+    {
+        Storage::fake('letter-private');
+        $organizationId = $this->createOrganization();
+        $requester = User::factory()->create(['status' => 'active']);
+        $this->giveMembership($requester, $organizationId);
+        [$templateId, $versionId] = $this->createPublishedTemplate($organizationId);
+        DB::connection('letter')->table('letter_template_versions')
+            ->where('id', $versionId)
+            ->update([
+                'fields' => json_encode([
+                    ['key' => 'announcement', 'label' => 'Announcement', 'type' => 'text', 'required' => true],
+                ], JSON_THROW_ON_ERROR),
+                'body_html' => '<p>{{announcement}}</p>',
+            ]);
+
+        $this->actingAs($requester)
+            ->withSession(['letter.organization_id' => $organizationId])
+            ->get(route('letter-requests.create', $templateId))
+            ->assertOk()
+            ->assertSee('name="field_values[announcement]"', false)
+            ->assertDontSee('name="field_values[recipient_name]"', false);
+
+        $response = $this->post(route('letter-requests.store', $templateId), [
+            'template_version_id' => $versionId,
+            'sub_organization_id' => 'organization',
+            'field_values' => ['announcement' => 'Office closed on Friday'],
+        ]);
+        $generatedLetter = DB::connection('letter')->table('generated_letters')->first();
+
+        $this->assertNotNull($generatedLetter);
+        $response->assertRedirect(route('generated-letters.download', $generatedLetter->id));
+        $this->assertNull($generatedLetter->recipient_membership_id);
+        $this->assertNull($generatedLetter->recipient_name_snapshot);
+        $this->assertSame(
+            ['announcement' => 'Office closed on Friday'],
+            json_decode($generatedLetter->field_values, true, 512, JSON_THROW_ON_ERROR),
+        );
+        $generationAudit = AuditLog::query()
+            ->where('action', 'generated_letter.created')
+            ->first();
+        $this->assertNotNull($generationAudit);
+        $this->assertArrayNotHasKey('recipient_membership_id', $generationAudit->changes);
+        Storage::disk('letter-private')->assertExists($generatedLetter->rendered_document_path);
+    }
+
     public function test_reference_numbers_are_generated_server_side_and_reused_on_regeneration(): void
     {
         Storage::fake('letter-private');

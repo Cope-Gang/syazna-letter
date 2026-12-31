@@ -61,7 +61,7 @@
                     <div class="form-field letter-request-field @if ($field['type'] === 'textarea') letter-request-field-wide @endif">
                         <label for="field-{{ $field['key'] }}">{{ $field['label'] }} @if ($field['required']) <span aria-hidden="true">*</span> @endif</label>
                         @if ($field['key'] === 'recipient_name')
-                            <select class="form-input" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" required>
+                            <select class="form-input" id="field-{{ $field['key'] }}" name="field_values[{{ $field['key'] }}]" @required($field['required'])>
                                 <option value="">{{ __('Select a recipient') }}</option>
                                 @foreach ($recipients as $recipient)
                                     <option value="{{ $recipient->membership_id }}" data-preview-name="{{ $recipient->name }}" @selected(old('field_values.'.$field['key']) === $recipient->membership_id)>{{ $recipient->name }} — {{ $recipient->email }}</option>

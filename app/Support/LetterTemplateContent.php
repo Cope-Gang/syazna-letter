@@ -141,9 +141,10 @@ final class LetterTemplateContent
             }
         }
 
-        if ($recipientNameField === null || $recipientNameField['type'] !== 'text' || ! $recipientNameField['required']) {
+        if ($recipientNameField !== null
+            && ($recipientNameField['type'] !== 'text' || ! $recipientNameField['required'])) {
             throw ValidationException::withMessages([
-                'fields_json' => __('A required Recipient name field must be included.'),
+                'fields_json' => __('A required Recipient name field must be included when the template uses member data or a reference number.'),
             ]);
         }
 
@@ -252,6 +253,21 @@ final class LetterTemplateContent
 
         $definedKeys = array_fill_keys(array_column($fields, 'key'), true);
         preg_match_all('/\{\{\s*([a-z][a-z0-9_]{0,49})\s*\}\}/', $html, $matches);
+
+        $requiresRecipient = false;
+        foreach (array_unique($matches[1]) as $placeholder) {
+            if ($placeholder === 'reference_number' || $this->memberDataFieldSourceKey($placeholder) !== null) {
+                $requiresRecipient = true;
+
+                break;
+            }
+        }
+
+        if ($requiresRecipient && ! isset($definedKeys['recipient_name'])) {
+            throw ValidationException::withMessages([
+                'fields_json' => __('A required Recipient name field must be included when the template uses member data or a reference number.'),
+            ]);
+        }
 
         foreach (array_unique($matches[1]) as $placeholder) {
             if (! isset($definedKeys[$placeholder]) && $placeholder !== 'reference_number') {

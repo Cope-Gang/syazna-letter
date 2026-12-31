@@ -301,23 +301,29 @@ class LetterRequestController extends Controller
             ]);
         }
 
-        $recipientMembershipId = $fieldValuesInput['recipient_name'] ?? null;
-        if (! \is_string($recipientMembershipId) || trim($recipientMembershipId) === '') {
+        $recipient = null;
+        $recipientMembershipId = null;
+        $recipientSelection = $fieldValuesInput['recipient_name'] ?? null;
+        if (\array_key_exists('recipient_name', $fieldValuesInput)
+            && $recipientSelection !== null
+            && ! \is_string($recipientSelection)) {
             throw ValidationException::withMessages([
-                'field_values.recipient_name' => __('This field is required.'),
+                'field_values.recipient_name' => __('Enter a valid value.'),
             ]);
         }
+        if (\is_string($recipientSelection) && trim($recipientSelection) !== '') {
+            $recipient = $this->activeRecipient($organizationId, trim($recipientSelection));
+            if ($recipient === null) {
+                throw ValidationException::withMessages([
+                    'field_values.recipient_name' => __('Choose an active recipient from this organization.'),
+                ]);
+            }
 
-        $recipient = $this->activeRecipient($organizationId, $recipientMembershipId);
-        if ($recipient === null) {
-            throw ValidationException::withMessages([
-                'field_values.recipient_name' => __('Choose an active recipient from this organization.'),
-            ]);
-        }
-        $recipientMembershipId = (string) $recipient->membership_id;
-        $fieldValuesInput['recipient_name'] = $recipient->name;
-        foreach ($this->recipientMemberDataValues($recipient, array_column($fields, 'key')) as $key => $value) {
-            $fieldValuesInput[$key] = $value;
+            $recipientMembershipId = (string) $recipient->membership_id;
+            $fieldValuesInput['recipient_name'] = $recipient->name;
+            foreach ($this->recipientMemberDataValues($recipient, array_column($fields, 'key')) as $key => $value) {
+                $fieldValuesInput[$key] = $value;
+            }
         }
         $fieldValues = $content->validatedValues($fields, $fieldValuesInput);
         $headerHtml = $content->sanitizeHtml((string) ($version->header_html ?? ''), 'header_html');
@@ -326,9 +332,14 @@ class LetterRequestController extends Controller
         $content->assertPublishable($headerHtml.$bodyHtml.$footerHtml, $templateFields);
         $letter = DB::connection('letter');
         $usesReferenceNumber = preg_match('/\{\{\s*reference_number\s*\}\}/', $headerHtml.$bodyHtml.$footerHtml) === 1;
+        if ($usesReferenceNumber && ($recipient === null || $recipientMembershipId === null)) {
+            throw ValidationException::withMessages([
+                'field_values.recipient_name' => __('This field is required.'),
+            ]);
+        }
         $generatedLetterId = (string) Str::ulid();
         $now = now();
-        $recipientName = $fieldValues['recipient_name'];
+        $recipientName = $fieldValues['recipient_name'] ?? null;
         $documentPath = 'generated-letters/'.$organizationId.'/'.$generatedLetterId.'.pdf';
         $documentStored = false;
 
@@ -359,6 +370,12 @@ class LetterRequestController extends Controller
                 $renderValues = $fieldValues;
                 $referenceNumber = null;
                 if ($usesReferenceNumber) {
+                    if ($recipient === null || $recipientMembershipId === null) {
+                        throw ValidationException::withMessages([
+                            'field_values.recipient_name' => __('This field is required.'),
+                        ]);
+                    }
+
                     $referenceNumber = app(LetterReferenceNumberGenerator::class)->generate(
                         $identity['organization']['id'],
                         $recipientMembershipId,
@@ -410,10 +427,12 @@ class LetterRequestController extends Controller
                     'template_id' => $letterTemplate->getKey(),
                     'template_version_id' => $version->id,
                     'version_no' => $version->version_no,
-                    'recipient_membership_id' => $recipientMembershipId,
-                    'recipient_name' => $recipientName,
-                    'output_format' => 'pdf',
                 ];
+                if ($recipientMembershipId !== null) {
+                    $auditChanges['recipient_membership_id'] = $recipientMembershipId;
+                    $auditChanges['recipient_name'] = $recipientName;
+                }
+                $auditChanges['output_format'] = 'pdf';
                 if ($referenceNumber !== null) {
                     $auditChanges['reference_number'] = $referenceNumber;
                 }

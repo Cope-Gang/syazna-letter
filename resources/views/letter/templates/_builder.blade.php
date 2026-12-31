@@ -164,7 +164,7 @@
                 <div class="template-field-list" data-template-field-list></div>
                 <p class="form-hint">{{ __('Add only the details the requester needs to provide. Use unique lowercase keys.') }}</p>
                 <p class="form-hint">{{ __('Member data fields are filled from the selected recipient. Address lines may be blank.') }}</p>
-                <p class="form-hint">{{ __('Recipient name is required and is used as the display name for generated letters.') }}</p>
+                <p class="form-hint">{{ __('Add a required Recipient name field only when the template needs a recipient. Member data and reference numbers require it.') }}</p>
                 <textarea id="template-builder-fields-json" name="fields_json" hidden>{{ $fieldsJson }}</textarea>
             </section>
 
