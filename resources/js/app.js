@@ -570,8 +570,10 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
         const artworkImages = [...sections.values()]
             .flatMap((section) => [...section.querySelectorAll('img')]);
         await Promise.all(artworkImages.map(async (image) => {
+            const decodedImage = new Image();
+            decodedImage.src = image.src;
             try {
-                await image.decode();
+                await decodedImage.decode();
             } catch (error) {
                 image.remove();
                 if (renderVersion === previewRenderVersion) {
