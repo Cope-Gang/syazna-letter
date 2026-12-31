@@ -569,15 +569,16 @@ document.querySelectorAll('[data-live-letter-preview]').forEach((form) => {
 
         const artworkImages = [...sections.values()]
             .flatMap((section) => [...section.querySelectorAll('img')]);
-        try {
-            await Promise.all(artworkImages.map((image) => image.decode()));
-        } catch (error) {
-            if (renderVersion === previewRenderVersion) {
-                console.error('Letter preview artwork could not be decoded.', error);
+        await Promise.all(artworkImages.map(async (image) => {
+            try {
+                await image.decode();
+            } catch (error) {
+                image.remove();
+                if (renderVersion === previewRenderVersion) {
+                    console.error('Letter preview artwork could not be decoded and was omitted.', error);
+                }
             }
-
-            return;
-        }
+        }));
         if (renderVersion !== previewRenderVersion) {
             return;
         }
